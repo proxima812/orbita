@@ -1,0 +1,237 @@
+/// Regular expressions and the text methods that take them.
+namespace orbita
+
+/// A compiled expression, kept so that a literal inside a loop compiles once.
+pub struct Pattern {
+    pub body: str
+    pub flags: str
+    /// The named groups with their numbers.
+    pub names: Vec<(str, u64)>
+    pub matcher: regex.PcreMatcher
+}
+
+fn group_names(body: str) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    let count: u64 = 0
+    let in_class = false
+    let i: u64 = 0
+    while i < body.len() {
+        let c = body.byte(i)
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '[' { in_class = true } else if c == ']' { in_class = false }
+        if c == '(' && !in_class {
+            let named = std.text.matches_at(body, i, "(?<") && !std.text.matches_at(body, i, "(?<=") && !std.text.matches_at(body, i, "(?<!")
+            if named || !std.text.matches_at(body, i, "(?") { count += 1 }
+            if named {
+                let end = find_text(body, ">", i) ?? body.len()
+                out.push((body[i + 3..end].clone(), count))
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn Vm.new_regex(mut vm: Vm, body: str, flags: str, pos: u32) -> Value fails { Fault } {
+    let known: Option<u64> = .None
+    for i in 0..vm.regexes.len() { if vm.regexes[i].body == body && vm.regexes[i].flags == flags { known = .Some(i) } }
+    let id = known ?? vm.regexes.len()
+    if known is .None {
+        for i in 0..flags.len() {
+            if !"dgimsuy".contains(char_slice(flags, i, i + 1)) { fail fault("`$flags` are not flags of a regular expression", pos) }
+        }
+        let opts = regex.PcreOptions { case_insensitive: flags.contains("i"), multi_line: flags.contains("m"), dot_all: flags.contains("s") }
+        let matcher = regex.compile_pcre_with(body, opts) catch { regex.Refused { .. } => fail fault("`/$body/` is not a regular expression this engine can run", pos) }
+        vm.regexes.push(Pattern { body: body.clone(), flags: flags.clone(), names: group_names(body), matcher })
+    }
+    vm.new_obj(.Regex(id.to_u32(), flags.contains("g")), [], [])
+}
+
+fn Vm.regex_text(vm: Vm, re: u32) -> str { "/${vm.regexes[re.to_u64()].body}/${vm.regexes[re.to_u64()].flags}" }
+
+/// Every match in `s` from byte `from` on, each as its groups; the first group is the whole match.
+fn Vm.matches(vm: Vm, re: u32, s: str, from: u64, all: bool) -> Vec<Vec<Option<(u64, u64)>>> {
+    let out: Vec<Vec<Option<(u64, u64)>>> = []
+    let at = from
+    while at <= s.len() {
+        let .Some(caps) = vm.regexes[re.to_u64()].matcher.captures_at(s, at) else { break }
+        let groups: Vec<Option<(u64, u64)>> = []
+        for c in caps { groups.push(if c is .Some(sp) { .Some((sp.lo, sp.hi)) } else { .None }) }
+        let .Some(whole) = groups[0] else { break }
+        out.push(move groups)
+        if !all { break }
+        at = whole.1
+        if whole.1 == whole.0 {
+            at += 1
+            while at < s.len() && !s.is_char_boundary(at) { at += 1 }
+        }
+    }
+    out
+}
+
+fn Vm.group_texts(mut vm: Vm, s: str, groups: Vec<Option<(u64, u64)>>) -> Vec<Value> {
+    let items: Vec<Value> = []
+    for g in groups { items.push(if g is .Some(sp) { vm.str(s[sp.0..sp.1].clone()) } else { .Undefined }) }
+    items
+}
+
+/// `match.groups`: the named groups as an object, or `undefined` when there are none.
+fn Vm.named_groups(mut vm: Vm, re: u32, items: Vec<Value>) -> Value {
+    let names = vm.regexes[re.to_u64()].names.clone()
+    if names.len() == 0 { return .Undefined }
+    let o = vm.plain()
+    for n in names { vm.put_str(o, n.0, arg(items, n.1)) }
+    o
+}
+
+fn Vm.match_value(mut vm: Vm, re: u32, s: str, groups: Vec<Option<(u64, u64)>>) -> Value {
+    let items = vm.group_texts(s, groups)
+    let named = vm.named_groups(re, items)
+    let list = vm.array(move items)
+    let start = if groups[0] is .Some(sp) { char_len(s[0..sp.0]) } else { 0 }
+    vm.put_str(list, "index", .Num(start.to_f64()))
+    let input = vm.str(s.clone())
+    vm.put_str(list, "input", input)
+    vm.put_str(list, "groups", named)
+    list
+}
+
+fn Vm.regex_match(mut vm: Vm, re: u32, global: bool, s: str, all: bool) -> Value {
+    let found = vm.matches(re, s, 0, global || all)
+    if found.len() == 0 && !all { return .Null }
+    if !global && !all { return vm.match_value(re, s, found[0]) }
+    let out: Vec<Value> = []
+    for m in found {
+        if all { out.push(vm.match_value(re, s, m)) } else if m[0] is .Some(sp) { out.push(vm.str(s[sp.0..sp.1].clone())) }
+    }
+    vm.array(move out)
+}
+
+fn Vm.regex_method(mut vm: Vm, id: u32, name: str, args: Vec<Value>) -> Value fails { Fault } {
+    let .Regex(re, global) = vm.objs[id.to_u64()].kind else { return .Undefined }
+    if name == "toString" { return vm.str(vm.regex_text(re)) }
+    if name != "test" && name != "exec" { fail fault("regular expressions have no `$name` method", 0) }
+    let s = vm.text_of(arg(args, 0))
+    let this: Value = .Obj(id)
+    // A global expression goes on from where it last stopped.
+    let last = if global { index_of_num(vm.num_of(vm.prop(this, "lastIndex"))) ?? 0 } else { 0 }
+    let found = if last > char_len(s) { [] } else { vm.matches(re, s, byte_at(s, last), false) }
+    if global {
+        let next: f64 = 0.0
+        if found.len() > 0 { if found[0][0] is .Some(sp) { next = char_len(s[0..sp.1]).to_f64() } }
+        vm.put_str(this, "lastIndex", .Num(next))
+    }
+    if name == "test" { return .Bool(found.len() > 0) }
+    if found.len() == 0 { .Null } else { vm.match_value(re, s, found[0]) }
+}
+
+fn Vm.regex_split(mut vm: Vm, re: u32, s: str) -> Vec<Value> {
+    let parts: Vec<Value> = []
+    let from: u64 = 0
+    for m in vm.matches(re, s, 0, true) {
+        let .Some(sp) = m[0] else { continue }
+        if sp.1 == sp.0 && (sp.0 == from || sp.0 >= s.len()) { continue }
+        parts.push(vm.str(s[from..sp.0].clone()))
+        let groups = vm.group_texts(s, m)
+        for i in 1..groups.len() { parts.push(groups[i]) }
+        from = sp.1
+    }
+    parts.push(vm.str(s[from..s.len()].clone()))
+    parts
+}
+
+fn group_text(s: str, groups: Vec<Option<(u64, u64)>>, k: u64) -> str {
+    if k < groups.len() { if groups[k] is .Some(sp) { return s[sp.0..sp.1].clone() } }
+    ""
+}
+
+/// Fills the `$$1`, `$$<name>`, `$$&` and `$$$$` marks of replacement text.
+fn expand(template: str, s: str, groups: Vec<Option<(u64, u64)>>, names: Vec<(str, u64)>, mut out: str) {
+    let whole = groups[0] ?? (0, 0)
+    let i: u64 = 0
+    let from: u64 = 0
+    while i + 1 < template.len() {
+        if template.byte(i) != '$' {
+            i += 1
+            continue
+        }
+        let c = template.byte(i + 1)
+        let size: u64 = 2
+        let put: Option<str> = .None
+        if c == '$' { put = .Some("$$") }
+        else if c == '&' { put = .Some(s[whole.0..whole.1].clone()) }
+        else if c == '`' { put = .Some(s[0..whole.0].clone()) }
+        else if c == '\'' { put = .Some(s[whole.1..s.len()].clone()) }
+        else if c == '<' && names.len() > 0 {
+            let end = find_text(template, ">", i) ?? template.len()
+            if end < template.len() {
+                put = .Some("")
+                size = end + 1 - i
+                for n in names { if n.0 == template[i + 2..end] { put = .Some(group_text(s, groups, n.1)) } }
+            }
+        } else if std.text.is_ascii_digit(c) {
+            let k = (c - '0').to_u64()
+            if i + 2 < template.len() && std.text.is_ascii_digit(template.byte(i + 2)) {
+                let two = k * 10 + (template.byte(i + 2) - '0').to_u64()
+                if two > 0 && two < groups.len() {
+                    k = two
+                    size = 3
+                }
+            }
+            if k > 0 && k < groups.len() { put = .Some(group_text(s, groups, k)) }
+        }
+        let .Some(text) = put else {
+            i += 1
+            continue
+        }
+        out.push(template[from..i])
+        out.push(text)
+        i += size
+        from = i
+    }
+    out.push(template[from..template.len()])
+}
+
+fn Vm.replace(mut vm: Vm, s: str, what: Value, with: Value, every: bool) -> Value fails { Fault } {
+    let spans: Vec<Vec<Option<(u64, u64)>>> = []
+    let pattern: Option<u32> = .None
+    if vm.kind(what) is .Some(.Regex(re, global)) {
+        if every && !global { fail fault("`replaceAll` needs a regular expression with the `g` flag", 0) }
+        spans = vm.matches(re, s, 0, global)
+        pattern = .Some(re)
+    } else {
+        let needle = vm.text_of(what)
+        let at: u64 = 0
+        while find_text(s, needle, at) is .Some(i) {
+            spans.push([.Some((i, i + needle.len()))])
+            at = i + needle.len()
+            if !every || needle == "" { break }
+        }
+    }
+    let call = vm.is_callable(with)
+    let template = if call { "" } else { vm.text_of(with) }
+    let names: Vec<(str, u64)> = if pattern is .Some(re) { vm.regexes[re.to_u64()].names.clone() } else { [] }
+    let out = ""
+    let from: u64 = 0
+    for m in spans {
+        let .Some(whole) = m[0] else { continue }
+        out.push(s[from..whole.0])
+        if call {
+            let args = vm.group_texts(s, m)
+            let named: Value = if pattern is .Some(re) { vm.named_groups(re, args) } else { .Undefined }
+            args.push(.Num(char_len(s[0..whole.0]).to_f64()))
+            args.push(vm.str(s.clone()))
+            if !(named is .Undefined) { args.push(named) }
+            let r = vm.call(with, args, .Undefined)?
+            out.push(vm.text_of(r))
+        } else {
+            expand(template, s, m, names, mut out)
+        }
+        from = whole.1
+    }
+    out.push(s[from..s.len()])
+    vm.str(move out)
+}

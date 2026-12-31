@@ -6,7 +6,8 @@ namespace orbita
 @derive(Copy, Eq)
 pub enum Native {
     ObjectNs, ArrayNs, MathNs, JsonNs, NumberNs, StringNs, BooleanNs, DateNs, PromiseNs
-    ConsoleNs, MapNs, SetNs, ErrorNs, RegExpNs, UrlNs, ResponseNs, SymbolNs
+    ConsoleNs, MapNs, SetNs, ErrorNs, RegExpNs, UrlNs, ResponseNs, ParamsNs
+    IntlNs, DateFormatNs, NumberFormatNs, CollatorNs, PluralNs, IsFinite, StructuredClone
     ParseInt, ParseFloat, IsNaN, EncodeUriComponent, EncodeUri, DecodeUriComponent
     GetCollection, GetEntry, RenderEntry, Identity, Paginate, SlotHas, SlotRender, Redirect, Image, Code
 }
@@ -30,6 +31,8 @@ pub enum Kind {
     Array
     /// function definition, the scope it closes over
     Func(u32, u32)
+    /// a built-in function and the object that holds its settings
+    Bound(Native, u32)
     /// a loaded component, by unit
     Component(u32)
     /// rendered Markdown, as a component
@@ -39,6 +42,8 @@ pub enum Kind {
     /// `items` alternates keys and values
     MapObj
     SetObj
+    /// `URLSearchParams`: `items` alternates names and values; the URL it belongs to, or `NO_URL`
+    Params(u32)
     /// an index into `Vm.regexes`, whether it is global
     Regex(u32, bool)
     Error
@@ -54,10 +59,14 @@ pub struct Obj {
 @derive(Copy)
 pub struct Var { pub name: u32, pub val: Value, pub mutable: bool }
 
-pub struct Scope { pub parent: u32, pub vars: Vec<Var> }
+/// `func` marks the scopes that `var` declares into.
+pub struct Scope { pub parent: u32, pub vars: Vec<Var>, pub func: bool }
 
 /// The parent of the outermost scope.
 pub const NO_SCOPE: u32 = 0xFFFF_FFFF
+
+/// Search parameters that belong to no URL.
+pub const NO_URL: u32 = 0xFFFF_FFFF
 
 /// One Markdown file under `src/content/<collection>`.
 pub struct Entry {
@@ -106,7 +115,9 @@ pub struct Vm {
     pub scopes: Vec<Scope>
     /// How many closures exist. A scope no closure captured is reused as soon as it ends.
     pub closures: u64
-    pub regexes: Vec<regex.PcreMatcher>
+    pub regexes: Vec<Pattern>
+    /// Named properties of lists, maps and sets, whose `items` hold their elements.
+    pub extras: Map<u32, u32>
     pub units: Vec<Unit>
     pub unit_index: Map<str, u32>
     pub entries: Vec<Entry>
@@ -120,6 +131,8 @@ pub struct Vm {
     pub now_ms: f64
     /// Set while an optional chain is being skipped.
     pub short: bool
+    /// The label of the loop that is about to run, or `0`.
+    pub label: u32
     /// Files that pages refer to, as (source path, public path).
     pub assets: Vec<(str, str)>
     /// Names the renderer looks up for every element.
@@ -159,11 +172,11 @@ pub struct Config {
 
 pub fn Vm.new(move site: Config) -> Vm {
     let vm = Vm {
-        a: Ast.new(), objs: [], scopes: [], closures: 0, regexes: [], units: [], unit_index: Map.new(),
+        a: Ast.new(), objs: [], scopes: [], closures: 0, regexes: [], extras: Map.new(), label: 0, units: [], unit_index: Map.new(),
         entries: [], log: [], page: Page {}, site, depth: 0, steps: 0, now_ms: 0.0, short: false,
         max_steps: 400_000_000, assets: [], unit_name: 0, slots_name: 0, vars_name: 0,
     }
-    vm.scopes.push(Scope { parent: NO_SCOPE, vars: [] })
+    vm.scopes.push(Scope { parent: NO_SCOPE, vars: [], func: true })
     vm.unit_name = vm.a.intern("*unit*")
     vm.slots_name = vm.a.intern("*slots*")
     vm.vars_name = vm.a.intern("*vars*")
@@ -212,25 +225,93 @@ fn Obj.find(o: Obj, key: u32) -> Option<u64> {
     .None
 }
 
+/// The object that holds the named properties of `id`: itself, or its companion when `id` is a
+/// list, a map or a set.
+fn Vm.holder(vm: Vm, id: u32) -> Option<u32> {
+    match vm.objs[id.to_u64()].kind {
+        .Array | .MapObj | .SetObj | .Params(_) => vm.extras.get_cloned(id)
+        _ => .Some(id)
+    }
+}
+
 /// An own property by interned name.
 pub fn Vm.own(vm: Vm, id: u32, key: u32) -> Option<Value> {
-    let o = vm.objs[id.to_u64()]
+    let at = vm.holder(id) ?? return .None
+    let o = vm.objs[at.to_u64()]
     match o.find(key) {
         .Some(i) => .Some(o.items[i])
         .None => .None
     }
 }
 
+/// Whether `id` has the property itself, the elements of a list included.
+pub fn Vm.has_own(vm: Vm, id: u32, key: u32) -> bool {
+    if vm.own(id, key) is .Some(_) { return true }
+    if !(vm.objs[id.to_u64()].kind is .Array) { return false }
+    let name = vm.a.text(key).to_owned()
+    if name == "length" { return true }
+    match index_of_text(name) {
+        .Some(k) => k < vm.objs[id.to_u64()].items.len()
+        .None => false
+    }
+}
+
 pub fn Vm.put(mut vm: Vm, target: Value, key: u32, v: Value) {
     let .Obj(id) = target else { return }
-    let at = id.to_u64()
-    match vm.objs[at].find(key) {
-        .Some(i) => vm.objs[at].items[i] = v
-        .None => {
-            vm.objs[at].keys.push(key)
-            vm.objs[at].items.push(v)
+    let own = vm.holder(id) ?? {
+        let made = vm.objs.len().to_u32()
+        vm.objs.push(Obj { kind: .Plain, keys: [], items: [] })
+        vm.extras.insert(id, made)
+        made
+    }
+    let at = own.to_u64()
+    if vm.objs[at].find(key) is .Some(i) {
+        vm.objs[at].items[i] = v
+        return
+    }
+    // Whole numbers come first and in order, wherever they were added.
+    if index_of_text(vm.a.text(key)) is .Some(n) {
+        let i: u64 = 0
+        while i < vm.objs[at].keys.len() {
+            let .Some(other) = index_of_text(vm.a.text(vm.objs[at].keys[i])) else { break }
+            if other > n { break }
+            i += 1
+        }
+        let tail_keys = vm.objs[at].keys.slice(i, vm.objs[at].keys.len())
+        let tail_items = vm.objs[at].items.slice(i, vm.objs[at].items.len())
+        vm.objs[at].keys.truncate(i)
+        vm.objs[at].items.truncate(i)
+        vm.objs[at].keys.push(key)
+        vm.objs[at].items.push(v)
+        for k in tail_keys { vm.objs[at].keys.push(k) }
+        for x in tail_items { vm.objs[at].items.push(x) }
+        return
+    }
+    vm.objs[at].keys.push(key)
+    vm.objs[at].items.push(v)
+}
+
+/// The own properties of `v` in order, as names and values.
+pub fn Vm.own_pairs(mut vm: Vm, v: Value) -> Vec<(Value, Value)> {
+    let out: Vec<(Value, Value)> = []
+    if v is .Str(s) {
+        let text = vm.a.text(s).to_owned()
+        let i: u64 = 0
+        for c in text.chars() {
+            out.push((vm.str(num_text(i.to_f64())), vm.str(std.text.from_scalar(c))))
+            i += 1
         }
     }
+    let .Obj(id) = v else { return out }
+    if vm.is_array(v) {
+        let items = vm.items(v)
+        for i in 0..items.len() { out.push((vm.str(num_text(i.to_f64())), items[i])) }
+    }
+    if vm.holder(id) is .Some(at) {
+        let o = vm.objs[at.to_u64()]
+        for i in 0..o.keys.len() { out.push((.Str(o.keys[i]), o.items[i])) }
+    }
+    out
 }
 
 pub fn Vm.put_str(mut vm: Vm, target: Value, key: str, v: Value) {
@@ -268,13 +349,12 @@ pub fn num_text(n: f64) -> str {
     place_point(short, if n < 0.0 { "-" } else { "" })
 }
 
-/// Rewrites a shortest number such as `1.5e16` with its point where scripts put it: plain
-/// digits from a millionth up to 1e21, an exponent outside that range.
-fn place_point(short: str, sign: str) -> str {
+/// The digits of a shortest number such as `1.5e16` and where its point falls, counted from the
+/// first digit.
+fn digits_of(short: str) -> (str, i64) {
     let halves = short.split("e")
     let parts = halves[0].split(".")
     let digits = parts[0].clone()
-    // Where the point falls, counted in digits from the start.
     let point = parts[0].len().to_i64()
     if halves.len() > 1 { point += std.num.parse_i64(std.text.strip_prefix(halves[1], "+") ?? halves[1].clone()) ?? 0 }
     if parts.len() > 1 { digits.push(parts[1]) }
@@ -283,6 +363,13 @@ fn place_point(short: str, sign: str) -> str {
         point -= 1
     }
     while digits.len() > 1 && digits.ends_with("0") { digits = digits[0..digits.len() - 1].clone() }
+    (digits, point)
+}
+
+/// Writes a shortest number with its point where scripts put it: plain digits from a millionth
+/// up to 1e21, an exponent outside that range.
+fn place_point(short: str, sign: str) -> str {
+    let (digits, point) = digits_of(short)
     let len = digits.len().to_i64()
     if point > 21 || point < -5 {
         let e = point - 1
@@ -312,7 +399,9 @@ pub fn Vm.text_of(vm: Vm, v: Value) -> str {
                     std.text.join(parts, ",")
                 }
                 .Date(ms) => date_text(ms)
-                .Func(_, _) | .Component(_) | .Content(_) => "function"
+                .Func(_, _) | .Bound(_, _) | .Component(_) | .Content(_) => "function"
+                .Params(_) => vm.params_text(id)
+                .Regex(re, _) => vm.regex_text(re)
                 .Error => {
                     let msg = ""
                     for i in 0..o.keys.len() {
@@ -340,17 +429,37 @@ pub fn Vm.num_of(vm: Vm, v: Value) -> f64 {
         .Null => 0.0
         .Bool(b) => if b { 1.0 } else { 0.0 }
         .Num(n) => n
-        .Str(s) | .Html(s) => {
-            let t = std.text.trim(vm.a.text(s))
-            if t == "" { 0.0 } else if t == "Infinity" { std.f64.INFINITY } else { parse_number(t) }
-        }
+        .Str(s) | .Html(s) => text_number(vm.a.text(s))
         .Obj(id) => match vm.objs[id.to_u64()].kind {
             .Date(ms) => ms
-            .Array => parse_number(vm.text_of(v))
+            .Array => text_number(vm.text_of(v))
             _ => std.f64.NAN
         }
         .Native(_) => std.f64.NAN
     }
+}
+
+/// `Number(text)`.
+fn text_number(s: str) -> f64 {
+    let t = s.trim()
+    match t {
+        "" => 0.0
+        "Infinity" | "+Infinity" => std.f64.INFINITY
+        "-Infinity" => std.f64.NEG_INFINITY
+        _ => parse_number(t)
+    }
+}
+
+/// Equality as lists and maps look things up: `NaN` equals itself.
+pub fn Vm.same_value(vm: Vm, x: Value, y: Value) -> bool {
+    if (x is .Num(p)) && (y is .Num(q)) { return p == q || (p.is_nan() && q.is_nan()) }
+    vm.strict_eq(x, y)
+}
+
+/// `Object.is`, which also tells the two zeros apart.
+fn Vm.identical(vm: Vm, x: Value, y: Value) -> bool {
+    if (x is .Num(p)) && (y is .Num(q)) { if p == 0.0 && q == 0.0 { return 1.0 / p == 1.0 / q } }
+    vm.same_value(x, y)
 }
 
 pub fn Vm.strict_eq(vm: Vm, x: Value, y: Value) -> bool {
@@ -384,9 +493,9 @@ pub fn Vm.type_name(vm: Vm, v: Value) -> str {
         .Num(_) => "number"
         .Str(_) => "string"
         .Html(_) => "object"
-        .Native(n) => if n == .MathNs || n == .JsonNs || n == .ConsoleNs { "object" } else { "function" }
+        .Native(n) => if n == .MathNs || n == .JsonNs || n == .ConsoleNs || n == .IntlNs { "object" } else { "function" }
         .Obj(id) => match vm.objs[id.to_u64()].kind {
-            .Func(_, _) | .Component(_) | .Content(_) => "function"
+            .Func(_, _) | .Bound(_, _) | .Component(_) | .Content(_) => "function"
             _ => "object"
         }
     }

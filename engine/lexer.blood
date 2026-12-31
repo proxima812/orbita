@@ -53,8 +53,8 @@ pub fn Parser.error(p: Parser, msg: str, at: u64) -> Fault { fault(msg.clone(), 
 pub fn Parser.here(p: Parser) -> u32 { p.base + p.tok.at.to_u32() }
 
 /// Longest first. Any other byte is a token of its own.
-const PUNCTS: [str; 31] = [
-    "...", "===", "!==", "**=", "&&=", "||=", "??=", "<<=", ">>=",
+const PUNCTS: [str; 33] = [
+    ">>>=", ">>>", "...", "===", "!==", "**=", "&&=", "||=", "??=", "<<=", ">>=",
     "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=",
     "%=", "&=", "|=", "^=", "**", "<<", ">>",
 ]

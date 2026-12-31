@@ -10,9 +10,13 @@ pub struct Ids { pub at: u32, pub n: u32 }
 pub enum BinOp {
     Add, Sub, Mul, Div, Mod, Pow
     Lt, Le, Gt, Ge, Eq, Ne, EqLoose, NeLoose
-    BitAnd, BitOr, BitXor, Shl, Shr
+    BitAnd, BitOr, BitXor, Shl, Shr, UShr
     In, InstanceOf
 }
+
+/// How a name was declared.
+@derive(Copy, Eq)
+pub enum Decl { Const, Let, Var }
 
 @derive(Copy, Eq)
 pub enum LogicOp { And, Or, Nullish }
@@ -51,6 +55,8 @@ pub enum Node {
     /// callee, arguments, whether `?.(` was used
     Call(u32, Ids, bool)
     New(u32, Ids)
+    /// tag, texts (each as written and with its escapes resolved), values between them
+    Tagged(u32, Ids, Ids)
     /// object, property name, whether `?.` was used
     Member(u32, u32, bool)
     Index(u32, u32, bool)
@@ -63,8 +69,8 @@ pub enum Node {
     PatDefault(u32, u32)
     PatRest(u32)
     // Statements
-    /// pattern, initializer, whether it may be reassigned
-    Let(u32, u32, bool)
+    /// pattern, initializer, keyword
+    Let(u32, u32, Decl)
     Decls(Ids)
     FuncDecl(u32, u32)
     Return(u32)
@@ -78,6 +84,10 @@ pub enum Node {
     Block(Ids)
     Break
     Continue
+    /// name, statement
+    Labeled(u32, u32)
+    BreakTo(u32)
+    ContinueTo(u32)
     Throw(u32)
     /// block, catch binding, handler, finalizer
     Try(u32, u32, u32, u32)

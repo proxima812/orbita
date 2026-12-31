@@ -452,7 +452,7 @@ pub fn Vm.render_unit(mut vm: Vm, unit: u32, props: Value, slots: Value, pos: u3
     if vm.depth > MAX_CALLS { fail fault("components contain each other too deeply", pos) }
     vm.add_styles(unit)
     let u = unit.to_u64()
-    let scope = vm.push_scope(vm.units[u].scope)
+    let scope = vm.push_body(vm.units[u].scope)
     vm.declare(scope, vm.unit_name, .Num(unit.to_f64()), false)
     vm.declare(scope, vm.slots_name, slots, false)
     let astro = vm.astro_object(unit, props, slots)

@@ -78,6 +78,7 @@ const DAYS_EN: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday
 const MONTHS_RU: [str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
 const MONTHS_RU_ALONE: [str; 12] = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"]
 const MONTHS_RU_SHORT: [str; 12] = ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."]
+const MONTHS_RU_SHORT_ALONE: [str; 12] = ["янв.", "февр.", "март", "апр.", "май", "июнь", "июль", "авг.", "сент.", "окт.", "нояб.", "дек."]
 const DAYS_RU: [str; 7] = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"]
 const DAYS_RU_SHORT: [str; 7] = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"]
 
@@ -101,34 +102,115 @@ pub fn utc_text(ms: f64) -> str {
     s
 }
 
-/// What `String(date)` gives.
-pub fn date_text(ms: f64) -> str { if ms.is_nan() { "Invalid Date" } else { utc_text(ms) } }
+/// `Thu Dec 31 2026`
+pub fn day_text(ms: f64) -> str {
+    let c = civil(ms)
+    let s = "${DAYS_EN[c.weekday.to_u64()][0..3]} ${MONTHS_EN[c.month.to_u64() - 1][0..3]} "
+    pad(mut s, c.day, 2)
+    s.push(" ")
+    pad(mut s, c.year, 4)
+    s
+}
 
-/// The parts `toLocaleDateString` was asked for; an empty string leaves a part out.
+/// What `String(date)` gives.
+pub fn date_text(ms: f64) -> str {
+    if ms.is_nan() { return "Invalid Date" }
+    let time = utc_text(ms)
+    "${day_text(ms)} ${time[time.len() - 12..time.len() - 4]} GMT+0000 (Coordinated Universal Time)"
+}
+
+/// The parts of a date a script asked for; an empty string leaves a part out.
 pub struct DateStyle {
     pub weekday: str = ""
     pub year: str = ""
     pub month: str = ""
     pub day: str = ""
+    /// `usual` is as wide as the language likes it.
+    pub hour: str = ""
+    pub minute: str = ""
+    pub second: str = ""
+    pub zone: str = ""
+    /// `dateStyle` and `timeStyle`, which stand for a whole set of parts.
+    pub whole_date: str = ""
+    pub whole_time: str = ""
+    /// 12 or 24 hours, or `0` for what the language is used to.
+    pub clock: u64 = 0
 }
 
-/// Formats a date for English and Russian readers; other languages get the English form.
-pub fn locale_date(ms: f64, locale: str, style: DateStyle) -> str {
+@derive(Copy, Eq)
+enum Tongue { American, British, Russian }
+
+/// Formats a moment for English and Russian readers; other languages get the English form.
+pub fn locale_date(ms: f64, locale: str, given: DateStyle) -> str {
     if ms.is_nan() { return "Invalid Date" }
+    let tongue: Tongue = if is_ru(locale) { .Russian } else if locale == "en-GB" { .British } else { .American }
+    let style = given.clone()
+    match style.whole_date {
+        "full" | "long" | "medium" => {
+            if style.whole_date == "full" { style.weekday = "long" }
+            style.year = "numeric"
+            style.month = if style.whole_date == "medium" { "short" } else { "long" }
+            style.day = "numeric"
+        }
+        "short" => {
+            style.year = if tongue == .American { "2-digit" } else { "numeric" }
+            style.month = "numeric"
+            style.day = "numeric"
+        }
+        _ => {}
+    }
+    if style.whole_time != "" {
+        style.hour = "usual"
+        style.minute = "2-digit"
+        if style.whole_time != "short" { style.second = "2-digit" }
+        if style.whole_time == "full" || style.whole_time == "long" { style.zone = style.whole_time.clone() }
+    }
     let c = civil(ms)
-    let ru = locale.starts_with("ru")
-    let british = locale == "en-GB" || locale == "en-gb"
-    let bare = style.weekday == "" && style.year == "" && style.month == "" && style.day == ""
-    let month = if bare { "numeric" } else { style.month.clone() }
-    let day_text = ""
-    if bare || style.day != "" {
-        let width: u64 = if style.day == "2-digit" || (bare && (ru || british)) { 2 } else { 1 }
-        pad(mut day_text, c.day, width)
+    let date = date_part(c, tongue, style)
+    let time = time_part(c, tongue, style)
+    if time == "" { return date }
+    if date == "" { return time }
+    if style.weekday != "" && style.day == "" && style.month == "" && style.year == "" { return "$date $time" }
+    // A date in words leads to the time with a word of its own.
+    if style.month != "long" { return "$date, $time" }
+    if tongue == .Russian { "$date в $time" } else { "$date at $time" }
+}
+
+fn time_part(c: Civil, tongue: Tongue, style: DateStyle) -> str {
+    let zone = match style.zone {
+        "" => ""
+        "long" | "full" => if style.whole_time == "long" { "UTC" } else if tongue == .Russian { "Всемирное координированное время" } else { "Coordinated Universal Time" }
+        _ => "UTC"
     }
-    let year_text = ""
-    if bare || style.year != "" {
-        if style.year == "2-digit" { pad(mut year_text, c.year % 100, 2) } else { pad(mut year_text, c.year, 4) }
+    if style.hour == "" && style.minute == "" && style.second == "" { return zone }
+    let half = style.clock == 12 || (style.clock == 0 && tongue == .American)
+    let parts: Vec<str> = []
+    if style.hour != "" {
+        let h = if !half { c.hour } else if c.hour % 12 == 0 { 12 } else { c.hour % 12 }
+        let s = ""
+        pad(mut s, h, if style.hour == "2-digit" || (!half && (style.hour == "usual" || zone != "")) { 2 } else { 1 })
+        parts.push(move s)
     }
+    let alone = parts.len() == 0
+    if style.minute != "" {
+        let s = ""
+        pad(mut s, c.minute, if alone && style.second == "" { 1 } else { 2 })
+        parts.push(move s)
+    }
+    if style.second != "" {
+        let s = ""
+        pad(mut s, c.second, if parts.len() == 0 { 1 } else { 2 })
+        parts.push(move s)
+    }
+    let out = std.text.join(parts, ":")
+    if half && style.hour != "" { out.push(if c.hour < 12 { if tongue == .British { " am" } else { " AM" } } else if tongue == .British { " pm" } else { " PM" }) }
+    if zone != "" { out.push(" $zone") }
+    out
+}
+
+fn date_part(c: Civil, tongue: Tongue, style: DateStyle) -> str {
+    let ru = tongue == .Russian
+    let day_first = tongue != .American
     let m = c.month.to_u64() - 1
     let w = c.weekday.to_u64()
     let week = ""
@@ -136,43 +218,49 @@ pub fn locale_date(ms: f64, locale: str, style: DateStyle) -> str {
         let short = style.weekday != "long"
         week = if ru { if short { DAYS_RU_SHORT[w].clone() } else { DAYS_RU[w].clone() } } else if short { DAYS_EN[w][0..3].clone() } else { DAYS_EN[w].clone() }
     }
-    if month == "numeric" || month == "2-digit" {
-        let month_text = ""
-        let width: u64 = if month == "2-digit" || (bare && (ru || british)) { 2 } else { 1 }
-        pad(mut month_text, c.month, width)
-        let order: Vec<str> = if ru || british { [day_text.clone(), month_text.clone(), year_text.clone()] } else { [month_text.clone(), day_text.clone(), year_text.clone()] }
+    let year = ""
+    if style.year != "" { if style.year == "2-digit" { pad(mut year, c.year % 100, 2) } else { pad(mut year, c.year, 4) } }
+    let digits = style.month == "numeric" || style.month == "2-digit"
+    let day = ""
+    if style.day != "" { pad(mut day, c.day, if style.day == "2-digit" || (digits && day_first) { 2 } else { 1 }) }
+    if digits {
+        let month = ""
+        // Next to a day or a year these languages always write two digits.
+        pad(mut month, c.month, if style.month == "2-digit" || (day_first && (day != "" || year != "")) { 2 } else { 1 })
+        let order: Vec<str> = if day_first { [day, month, year] } else { [month, day, year] }
         let s = std.text.join(order.filter { x => x != "" }, if ru { "." } else { "/" })
         return if week == "" { s } else { "$week, $s" }
     }
     let name = ""
-    if month != "" {
-        let short = month != "long"
+    if style.month != "" {
+        let short = style.month != "long"
         name = if ru {
-            if short { MONTHS_RU_SHORT[m].clone() } else if day_text == "" { MONTHS_RU_ALONE[m].clone() } else { MONTHS_RU[m].clone() }
-        } else if short { MONTHS_EN[m][0..3].clone() } else { MONTHS_EN[m].clone() }
+            if short && day == "" { MONTHS_RU_SHORT_ALONE[m].clone() } else if short { MONTHS_RU_SHORT[m].clone() } else if day == "" { MONTHS_RU_ALONE[m].clone() } else { MONTHS_RU[m].clone() }
+        } else if short { if m == 8 && tongue == .British { "Sept" } else { MONTHS_EN[m][0..3].clone() } } else { MONTHS_EN[m].clone() }
     }
     let s = ""
-    if ru || british {
-        let parts: Vec<str> = [day_text, name, year_text]
+    if day_first {
+        let parts: Vec<str> = [day.clone(), name.clone(), year.clone()]
         s = std.text.join(parts.filter { x => x != "" }, " ")
-        if ru && year_text_shown(style, bare) && s != "" { s.push(" г.") }
+        if ru && year != "" && name != "" { s.push(" г.") }
     } else {
-        let parts: Vec<str> = [name, day_text.clone()]
+        let parts: Vec<str> = [name.clone(), day.clone()]
         s = std.text.join(parts.filter { x => x != "" }, " ")
-        if year_text != "" {
-            if s != "" { s.push(if day_text == "" { " " } else { ", " }) }
-            s.push(year_text)
+        if year != "" {
+            if s != "" { s.push(if day == "" { " " } else { ", " }) }
+            s.push(year)
         }
     }
-    if week != "" && s != "" { "$week, $s" } else if week != "" { week } else { s }
+    if week == "" { return s }
+    if s == "" { return week }
+    if name == "" && year == "" { return if ru { "$week, $s" } else if tongue == .British { "$week $s" } else { "$s $week" } }
+    if tongue == .British && year == "" { "$week $s" } else { "$week, $s" }
 }
-
-fn year_text_shown(style: DateStyle, bare: bool) -> bool { !bare && style.year != "" && style.month != "" }
 
 /// Reads ISO dates (`2026-12-31`, with an optional time and zone) and the written forms people
 /// use in frontmatter (`Dec 31 2026`, `31 December 2026`). `NaN` when it is neither.
 pub fn parse_date_text(text: str) -> f64 {
-    let s = text.trim()
+    let (s, zone) = split_zone(text.trim())
     let words: Vec<str> = []
     let word = ""
     let b: [u8] = s
@@ -233,19 +321,29 @@ pub fn parse_date_text(text: str) -> f64 {
     let second = nums.get_cloned(rest + 2) ?? 0
     if pm && hour < 12 { hour += 12 }
     if am && hour == 12 { hour = 0 }
-    let ms = from_civil(year, month, day, hour, minute, second, 0)
-    // A zone such as `+03:00` follows the time of an ISO date.
-    if s.len() > 19 && s.byte(10) == 'T' {
-        let tail = s.len() - 6
-        let sign = s.byte(tail)
-        let ascii = true
-        for i in tail..s.len() { if s.byte(i) >= 128 { ascii = false } }
-        if ascii && (sign == '+' || sign == '-') {
-            let h = std.num.parse_i64(s[tail + 1..tail + 3].clone()) ?? 0
-            let m = std.num.parse_i64(s[tail + 4..tail + 6].clone()) ?? 0
-            let shift = ((h * 60 + m) * 60_000).to_f64()
-            return if sign == '+' { ms - shift } else { ms + shift }
-        }
+    // A fraction of a second, as in `10:00:00.25`.
+    let part: i64 = 0
+    let dot = find_text(s, ".", find_text(s, ":", 0) ?? s.len()) ?? s.len()
+    let unit: i64 = 100
+    for i in dot + 1..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { break }
+        part += (s.byte(i) - '0').to_i64() * unit
+        unit /= 10
     }
-    ms
+    from_civil(year, month, day, hour, minute - zone, second, part)
+}
+
+/// Takes a zone such as `+03:00` or `-0500` off the end of a date with a time. Answers what is
+/// left and how many minutes the zone is ahead of UTC.
+fn split_zone(s: str) -> (str, i64) {
+    let colon = find_text(s, ":", 0) ?? return (s.clone(), 0)
+    let at: u64 = 0
+    for i in colon..s.len() { if s.byte(i) == '+' || s.byte(i) == '-' { at = i } }
+    if at == 0 { return (s.clone(), 0) }
+    let digits = s[at + 1..s.len()].clone().replace(":", "").clone()
+    if digits.len() != 4 && digits.len() != 2 { return (s.clone(), 0) }
+    for i in 0..digits.len() { if !std.text.is_ascii_digit(digits.byte(i)) { return (s.clone(), 0) } }
+    let n = std.num.parse_i64(digits) ?? 0
+    let minutes = if digits.len() == 2 { n * 60 } else { n / 100 * 60 + n % 100 }
+    (s[0..at].clone(), if s.byte(at) == '-' { -minutes } else { minutes })
 }

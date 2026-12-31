@@ -109,3 +109,28 @@ test "mistakes are explained" {
     assert eval_js("const r = 1 +") .starts_with("!")
     assert eval_js("while (true) {}") == "! this page runs for too long; is there an endless loop?"
 }
+
+test "what is not supported says so" {
+    let cases: Vec<(str, str)> = [
+        ("class A {}", "! classes are not supported; use a function that returns an object"),
+        ("const r = { get x() { return 1 } }", "! getters and setters are not supported; use a method or a plain value"),
+        ("function* f() {}", "! generator functions are not supported; build a list instead"),
+        ("const r = (0.5).toString(2)", "! only whole numbers can be written in base 2"),
+        ("const r = new Date(0).toLocaleString('en', { timeZone: 'Europe/Paris' })", "! dates are always shown in UTC; the time zone `Europe/Paris` is not supported"),
+        ("const r = (5).toLocaleString('en', { notation: 'compact' })", "! the option `notation` is not supported here"),
+        ("const r = 'a'.normalize('NFKD')", "! `normalize` supports NFC and NFD, not `NFKD`"),
+        ("const r = 'aa'.matchAll(/a/)", "! `matchAll` needs a regular expression with the `g` flag"),
+        ("const r = /(/.test('')", "! `/(/` is not a regular expression this engine can run"),
+        ("const r = Object.keys(null)", "! `Object.keys` was given null"),
+        ("const r = structuredClone({ f() {} })", "! functions cannot be copied"),
+        ("const r = Math.random()", "! Math.random would make every build different; pick a fixed value instead"),
+        ("const a = {}; a.a = a; const r = JSON.stringify(a)", "! this value contains itself, so it cannot become JSON"),
+        ("const r = new URL('/x')", "! `/x` is not an absolute URL; set `site` in orbita.config.json"),
+    ]
+    for c in cases { assert eval_js(c.0) == c.1 }
+}
+
+test "waiting for a value that is already there" {
+    assert eval_js("const f = async (x) => x + 1; const r = await f(1).then((x) => x * 10).catch(() => 0).finally(() => 5)") == "20"
+    assert eval_js("const o = { then: 1, catch: 2 }; const r = [o.then, o.catch]") == "[1,2]"
+}

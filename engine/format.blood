@@ -1,0 +1,347 @@
+/// Numbers, dates and the order of words the way readers of a language expect them: what
+/// `Intl`, `toLocaleString` and `localeCompare` answer.
+namespace orbita
+
+/// `n` (zero or more) in plain decimal with at least `min` and at most `max` digits after the
+/// point, after moving the point `shift` places to the right. Halves round away from zero,
+/// judged by the digits the number is written with.
+fn decimal_text(n: f64, shift: i64, min: u64, max: u64) -> (str, str) {
+    let short = ""
+    std.text.push_f64_shortest_compact(mut short, n)
+    let (digits, point) = digits_of(short)
+    if digits != "0" { point += shift }
+    let d = std.bytes.of_str(digits)
+    let keep = point + max.to_i64()
+    if keep < 0 {
+        d.clear()
+    } else if keep < d.len().to_i64() {
+        let i = keep.to_u64()
+        let up = d[i] >= '5'
+        d.truncate(i)
+        while up {
+            if i == 0 {
+                d.reverse()
+                d.push('1')
+                d.reverse()
+                point += 1
+                break
+            }
+            i -= 1
+            if d[i] == '9' { d[i] = '0' } else {
+                d[i] += 1
+                up = false
+            }
+        }
+    }
+    let whole = ""
+    let part = ""
+    if point <= 0 { part.push(std.text.repeat("0", std.num.min((-point).to_u64(), max))) }
+    for i in 0..d.len() { if i.to_i64() < point { whole.push_byte(d[i]) } else { part.push_byte(d[i]) } }
+    while whole.len().to_i64() < point { whole.push("0") }
+    while part.len() > min && part.ends_with("0") { part = part[0..part.len() - 1].clone() }
+    while part.len() < min { part.push("0") }
+    (if whole == "" { "0" } else { whole }, part)
+}
+
+fn is_ru(locale: str) -> bool { locale == "ru" || locale.starts_with("ru-") }
+
+/// The language a script asked for; English when it did not say.
+fn Vm.locale_of(vm: Vm, v: Value) -> str {
+    let one = if vm.is_array(v) { vm.items(v).get_cloned(0) ?? Value.Undefined } else { v }
+    if one is .Str(_) { vm.text_of(one) } else { "en-US" }
+}
+
+/// The sign a currency goes by. English knows more of them than Russian does.
+fn currency_sign(code: str, ru: bool) -> str {
+    match code {
+        "USD" => "$"
+        "EUR" => "€"
+        "GBP" => "£"
+        "JPY" => "¥"
+        "INR" => "₹"
+        "KRW" => "₩"
+        "CNY" => "CN¥"
+        "BRL" => "R$"
+        "ILS" => "₪"
+        "VND" => "₫"
+        "CAD" => "CA$"
+        "AUD" => "A$"
+        "MXN" => "MX$"
+        "NZD" => "NZ$"
+        "HKD" => "HK$"
+        "TWD" => "NT$"
+        "RUB" => if ru { "₽" } else { "RUB" }
+        "UAH" => if ru { "₴" } else { "UAH" }
+        _ => code.clone()
+    }
+}
+
+fn Vm.refuse_options(mut vm: Vm, o: Value, names: [str]) fails { Fault } {
+    for name in names {
+        if !(vm.prop(o, name) is .Undefined) { fail fault("the option `$name` is not supported here", 0) }
+    }
+}
+
+/// `n.toLocaleString(locale, o)` and `Intl.NumberFormat`.
+fn Vm.number_text(mut vm: Vm, n: f64, locale: Value, o: Value) -> str fails { Fault } {
+    vm.refuse_options(o, ["notation", "unit", "signDisplay", "currencyDisplay", "currencySign", "maximumSignificantDigits", "minimumSignificantDigits"])?
+    let ru = is_ru(vm.locale_of(locale))
+    let style = vm.option(o, "style")
+    let code = std.text.upper(vm.option(o, "currency"))
+    if style == "currency" && code == "" { fail fault("the style `currency` needs a `currency`, such as \"EUR\"", 0) }
+    let (min, max): (u64, u64) = match style {
+        "currency" => if code == "JPY" || code == "KRW" || code == "VND" { (0, 0) } else { (2, 2) }
+        "percent" => (0, 0)
+        "" | "decimal" => (0, 3)
+        _ => fail fault("the style `$style` is not supported", 0)
+    }
+    let low = vm.prop(o, "minimumFractionDigits")
+    let high = vm.prop(o, "maximumFractionDigits")
+    if !(low is .Undefined) {
+        min = std.num.min(index_of_num(vm.num_of(low)) ?? 0, 100)
+        max = std.num.max(max, min)
+    }
+    if !(high is .Undefined) {
+        max = std.num.min(index_of_num(vm.num_of(high)) ?? 0, 100)
+        if low is .Undefined { min = std.num.min(min, max) }
+        if min > max { fail fault("minimumFractionDigits is larger than maximumFractionDigits", 0) }
+    }
+    let out = ""
+    if n.is_nan() { out = if ru { "не\u{a0}число" } else { "NaN" } } else if n.is_infinite() { out = "∞" } else {
+        let (whole, part) = decimal_text(n.abs(), if style == "percent" { 2 } else { 0 }, min, max)
+        let pad_to = index_of_num(vm.num_of(vm.prop(o, "minimumIntegerDigits"))) ?? 1
+        while whole.len() < std.num.min(pad_to, 21) { whole = "0$whole" }
+        let group = !(vm.prop(o, "useGrouping") is .Bool(false))
+        for i in 0..whole.len() {
+            if group && i > 0 && (whole.len() - i) % 3 == 0 { out.push(if ru { "\u{a0}" } else { "," }) }
+            out.push_byte(whole.byte(i))
+        }
+        if part != "" {
+            out.push(if ru { "," } else { "." })
+            out.push(part)
+        }
+    }
+    if style == "percent" { out.push(if ru { "\u{a0}%" } else { "%" }) }
+    if style == "currency" {
+        let sign = currency_sign(code, ru)
+        out = if ru { "$out\u{a0}$sign" } else if sign == code { "$sign\u{a0}$out" } else { "$sign$out" }
+    }
+    if n < 0.0 { "-$out" } else { out }
+}
+
+/// Which parts a date is shown with when the script names none.
+@derive(Copy, Eq)
+enum DateParts { Date, Time, Both }
+
+fn Vm.moment_text(mut vm: Vm, ms: f64, locale: Value, o: Value, parts: DateParts) -> str fails { Fault } {
+    vm.refuse_options(o, ["era", "dayPeriod", "fractionalSecondDigits"])?
+    let zone = vm.option(o, "timeZone")
+    if zone != "" && zone != "UTC" && zone != "GMT" && zone != "Etc/UTC" { fail fault("dates are always shown in UTC; the time zone `$zone` is not supported", 0) }
+    let style = DateStyle {
+        weekday: vm.option(o, "weekday"), year: vm.option(o, "year"), month: vm.option(o, "month"), day: vm.option(o, "day"),
+        hour: vm.option(o, "hour"), minute: vm.option(o, "minute"), second: vm.option(o, "second"), zone: vm.option(o, "timeZoneName"),
+        whole_date: vm.option(o, "dateStyle"), whole_time: vm.option(o, "timeStyle"),
+    }
+    let half = vm.prop(o, "hour12")
+    let cycle = vm.option(o, "hourCycle")
+    if half is .Bool(b) { style.clock = if b { 12 } else { 24 } } else if cycle != "" { style.clock = if cycle == "h12" || cycle == "h11" { 12 } else { 24 } }
+    if style.whole_date == "" && style.whole_time == "" {
+        let date = style.weekday != "" || style.year != "" || style.month != "" || style.day != ""
+        let time = style.hour != "" || style.minute != "" || style.second != ""
+        let (add_date, add_time) = match parts {
+            .Date => (!date, false)
+            .Time => (false, !time)
+            .Both => (!date && !time, !date && !time)
+        }
+        if add_date {
+            style.year = "numeric"
+            style.month = "numeric"
+            style.day = "numeric"
+        }
+        if add_time {
+            style.hour = "usual"
+            style.minute = "2-digit"
+            style.second = "2-digit"
+        }
+    }
+    locale_date(ms, vm.locale_of(locale), style)
+}
+
+/// `new Intl.DateTimeFormat(..)` and its relatives: an object whose one method remembers the
+/// language and the options.
+fn Vm.new_formatter(mut vm: Vm, n: Native, args: Vec<Value>) -> Value {
+    let state = vm.plain()
+    vm.put_str(state, "locale", arg(args, 0))
+    vm.put_str(state, "options", arg(args, 1))
+    let .Obj(id) = state else { return state }
+    let f = vm.new_obj(.Bound(n, id), [], [])
+    let o = vm.plain()
+    vm.put_str(o, match n { .CollatorNs => "compare", .PluralNs => "select", _ => "format" }, f)
+    o
+}
+
+fn Vm.run_formatter(mut vm: Vm, n: Native, args: Vec<Value>, state: Value) -> Value fails { Fault } {
+    let locale = vm.prop(state, "locale")
+    let o = vm.prop(state, "options")
+    let first = arg(args, 0)
+    match n {
+        .NumberFormatNs => vm.str(vm.number_text(vm.num_of(first), locale, o)?)
+        .DateFormatNs => {
+            let ms = if first is .Undefined { vm.now_ms } else { vm.num_of(first) }
+            if ms.is_nan() { fail fault("this date is not valid", 0) }
+            vm.str(vm.moment_text(ms, locale, o, .Date)?)
+        }
+        .CollatorNs => .Num(sign_of(collate(vm.text_of(first), vm.text_of(arg(args, 1)), vm.collation(o))))
+        _ => vm.str(plural_form(vm.num_of(first), is_ru(vm.locale_of(locale)), vm.option(o, "type"))?)
+    }
+}
+
+/// The plural a number takes: `one` or `other` in English, `one`, `few` or `many` in Russian.
+fn plural_form(n: f64, ru: bool, kind: str) -> str fails { Fault } {
+    if kind == "ordinal" { fail fault("ordinal plurals are not supported", 0) }
+    if !ru { return if n.abs() == 1.0 { "one" } else { "other" } }
+    if n != n.trunc() || !n.is_finite() { return "other" }
+    let tens = js_mod(n.abs(), 100.0)
+    let ones = js_mod(n.abs(), 10.0)
+    if ones == 1.0 && tens != 11.0 { "one" } else if ones >= 2.0 && ones <= 4.0 && !(tens >= 12.0 && tens <= 14.0) { "few" } else { "many" }
+}
+
+// The order of words
+
+struct Collation { numeric: bool, loose: bool }
+
+fn Vm.collation(mut vm: Vm, o: Value) -> Collation {
+    Collation { numeric: vm.prop(o, "numeric") is .Bool(true), loose: vm.option(o, "sensitivity") == "base" }
+}
+
+fn sign_of(c: Ordering) -> f64 { match c { .Less => -1.0, .Equal => 0.0, .Greater => 1.0 } }
+
+/// Punctuation in the order dictionaries of computers agree on.
+const MARKS: str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$$"
+
+/// Where a letter sorts, without its accent or case: marks, then digits, then letters.
+fn letter_rank(c: std.text.Char) -> u32 {
+    let low = c
+    for x in std.text.lower(std.text.from_scalar(c)).chars() {
+        low = x
+        break
+    }
+    // The accent of `й` makes it a letter of its own.
+    while low != std.text.Char(0x439) {
+        let .Some(d) = std.text.decompose(low) else { break }
+        low = match d { .Single(x) => x, .Pair(x, _) => x }
+    }
+    let code: u32 = low + 0
+    if code <= 32 { return code }
+    if code < 128 {
+        if std.text.is_ascii_digit(code.to_u8()) { return code + 1000 }
+        if std.text.is_ascii_alpha(code.to_u8()) { return code + 2000 }
+        for i in 0..MARKS.len() { if MARKS.byte(i).to_u32() == code { return 100 + i.to_u32() } }
+        return code + 100
+    }
+    if (code >= 0xA0 && code < 0xC0) || (code >= 0x2000 && code < 0x2070) { 200 + code % 700 } else { code + 3000 }
+}
+
+/// Compares two words as a dictionary does: letters first, then accents, then case.
+fn collate(x: str, y: str, how: Collation) -> Ordering {
+    let p: Vec<std.text.Char> = []
+    for c in x.chars() { p.push(c) }
+    let q: Vec<std.text.Char> = []
+    for c in y.chars() { q.push(c) }
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < p.len() && j < q.len() {
+        if how.numeric && is_digit_char(p[i]) && is_digit_char(q[j]) {
+            let a = take_number(p, mut i)
+            let b = take_number(q, mut j)
+            if a < b { return .Less }
+            if a > b { return .Greater }
+            continue
+        }
+        let a = letter_rank(p[i])
+        let b = letter_rank(q[j])
+        if a < b { return .Less }
+        if a > b { return .Greater }
+        i += 1
+        j += 1
+    }
+    if i < p.len() { return .Greater }
+    if j < q.len() { return .Less }
+    if how.loose { return .Equal }
+    let accents = std.text.cmp(std.text.lower(x), std.text.lower(y))
+    if !(accents is .Equal) { return accents }
+    // Small letters come before capital ones.
+    std.text.cmp(y, x)
+}
+
+fn is_digit_char(c: std.text.Char) -> bool {
+    let code: u32 = c + 0
+    code >= 48 && code <= 57
+}
+
+fn take_number(p: Vec<std.text.Char>, mut i: u64) -> f64 {
+    let v: f64 = 0.0
+    while i < p.len() && is_digit_char(p[i]) {
+        let code: u32 = p[i] + 0
+        v = v * 10.0 + (code - 48).to_f64()
+        i += 1
+    }
+    v
+}
+
+// Normal forms
+
+fn push_decomposed(c: std.text.Char, mut out: Vec<std.text.Char>) {
+    match std.text.decompose(c) {
+        .None => out.push(c)
+        .Some(.Single(x)) => push_decomposed(x, mut out)
+        .Some(.Pair(x, y)) => {
+            push_decomposed(x, mut out)
+            push_decomposed(y, mut out)
+        }
+    }
+}
+
+/// `s.normalize(form)`: accents written apart (`NFD`) or joined to their letters (`NFC`).
+fn normal_form(s: str, form: str) -> str fails { Fault } {
+    if form != "NFC" && form != "NFD" { fail fault("`normalize` supports NFC and NFD, not `$form`", 0) }
+    let all: Vec<std.text.Char> = []
+    for c in s.chars() { push_decomposed(c, mut all) }
+    // Accents of one letter go in a fixed order.
+    for i in 1..all.len() {
+        let k = i
+        while k > 0 {
+            let here = std.text.combining_class(all[k])
+            let before = std.text.combining_class(all[k - 1])
+            if here == 0 || before <= here { break }
+            let c = all[k]
+            all[k] = all[k - 1]
+            all[k - 1] = c
+            k -= 1
+        }
+    }
+    if form == "NFC" {
+        let joined: Vec<std.text.Char> = []
+        let letter: Option<u64> = .None
+        let last: u8 = 0
+        for c in all {
+            let class = std.text.combining_class(c)
+            if letter is .Some(at) {
+                let free = joined.len() == at + 1 || (class != 0 && last < class)
+                if free {
+                    if std.text.compose(joined[at], c) is .Some(both) {
+                        joined[at] = both
+                        continue
+                    }
+                }
+            }
+            if class == 0 { letter = .Some(joined.len()) }
+            last = class
+            joined.push(c)
+        }
+        all = move joined
+    }
+    let out = ""
+    for c in all { out.push(std.text.from_scalar(c)) }
+    out
+}

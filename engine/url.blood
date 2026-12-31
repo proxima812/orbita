@@ -1,0 +1,248 @@
+/// `URL` and `URLSearchParams`.
+namespace orbita
+
+/// Whether `url` names its own protocol, as `https://a.b` does.
+fn is_absolute(url: str) -> bool {
+    let end = find_text(url, "://", 0) ?? return false
+    if end == 0 { return false }
+    for i in 0..end {
+        let c = url.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '+' && c != '-' && c != '.' { return false }
+    }
+    true
+}
+
+/// Splits an absolute URL into its origin and the path after it.
+pub fn split_origin(url: str) -> (str, str) {
+    if !is_absolute(url) { return ("", url.clone()) }
+    let from = (find_text(url, "://", 0) ?? 0) + 3
+    let b: [u8] = url
+    for i in from..b.len() {
+        if b[i] == '/' { return (url[0..i].clone(), url[i..url.len()].clone()) }
+        if b[i] == '?' || b[i] == '#' { return (url[0..i].clone(), "/${url[i..url.len()]}") }
+    }
+    (url.clone(), "/")
+}
+
+/// Splits what follows the origin into the path, `?query` and `#hash`.
+fn split_path(rest: str) -> (str, str, str) {
+    let hash = find_text(rest, "#", 0) ?? rest.len()
+    let query = std.num.min(find_text(rest, "?", 0) ?? hash, hash)
+    (rest[0..query].clone(), rest[query..hash].clone(), rest[hash..rest.len()].clone())
+}
+
+/// Resolves `.` and `..` in the path of an address.
+fn flat_path(path: str) -> str {
+    if !path.contains("/.") { return path.clone() }
+    let out: Vec<str> = []
+    let parts = path.split("/")
+    for i in 1..parts.len() {
+        let last = i == parts.len() - 1
+        let p = parts[i]
+        if p == ".." && out.len() > 0 { out.truncate(out.len() - 1) }
+        if p == "." || p == ".." { if last { out.push("") } } else { out.push(p.clone()) }
+    }
+    "/${std.text.join(out, "/")}"
+}
+
+/// Joins `text` to the address of the page it stands on.
+fn resolve_url(text: str, base: str) -> str {
+    let (origin, rest) = split_origin(base)
+    let (path, query, _) = split_path(rest)
+    if text.starts_with("//") { return "${origin[0..(find_text(origin, "://", 0) ?? 0) + 1]}$text" }
+    if text.starts_with("/") { return "$origin$text" }
+    if text.starts_with("?") { return "$origin$path$text" }
+    if text == "" || text.starts_with("#") { return "$origin$path$query$text" }
+    "$origin${path[0..(std.text.rfind(path, "/") ?? 0) + 1]}$text"
+}
+
+const PATH_KEEP: str = "-_.!~*'()/:@&=+$$,;%[]|\\"
+const QUERY_KEEP: str = "-_.!~*()/:@&=+$$,;%[]|\\?`{}^"
+const HASH_KEEP: str = "-_.!~*'()/:@&=+$$,;%[]|\\?{}^#"
+
+pub fn Vm.new_url(mut vm: Vm, address: str, base: str) -> Value fails { Fault } {
+    let text = address.trim()
+    if !is_absolute(text) {
+        if !is_absolute(base) { fail fault("`$text` is not an absolute URL; set `site` in orbita.config.json", 0) }
+        text = resolve_url(text, base)
+    }
+    let (origin, rest) = split_origin(text)
+    let (path, query, hash) = split_path(rest)
+    let start = (find_text(origin, "://", 0) ?? 0) + 3
+    let protocol = std.text.lower(origin[0..start - 2].clone())
+    let host = std.text.lower(origin[start..origin.len()].clone())
+    let usual = match protocol { "https:" => ":443", "http:" => ":80", _ => "" }
+    if usual != "" { host = std.text.strip_suffix(host, usual) ?? host.clone() }
+    let names = host.split(":")
+    let u = vm.plain()
+    let fields: Vec<(str, str)> = [
+        ("href", ""), ("origin", "$protocol//$host"), ("protocol", protocol.clone()), ("host", host.clone()), ("hostname", names[0].clone()),
+        ("port", names.get_cloned(1) ?? ""), ("pathname", percent_encode(flat_path(path), PATH_KEEP)),
+        ("search", if query == "?" { "" } else { percent_encode(query, QUERY_KEEP) }),
+        ("hash", if hash == "#" { "" } else { percent_encode(hash, HASH_KEEP) }),
+    ]
+    for f in fields {
+        let v = vm.str(f.1.clone())
+        vm.put_str(u, f.0, v)
+    }
+    let .Obj(id) = u else { return u }
+    let list = vm.new_obj(.Params(id), [], vm.query_items(query))
+    vm.put_str(u, "searchParams", list)
+    vm.refresh_href(id)
+    u
+}
+
+fn Vm.refresh_href(mut vm: Vm, url: u32) {
+    let u: Value = .Obj(url)
+    let href = ""
+    for name in ["origin", "pathname", "search", "hash"] { href.push(vm.text_of(vm.prop(u, name))) }
+    let v = vm.str(move href)
+    vm.put_str(u, "href", v)
+}
+
+/// Writes one part of an address and keeps the others in step with it.
+fn Vm.set_url_part(mut vm: Vm, url: u32, name: str, v: Value) fails { Fault } {
+    let text = vm.text_of(v)
+    let u: Value = .Obj(url)
+    let value = match name {
+        "pathname" => percent_encode(flat_path(if text.starts_with("/") { text.clone() } else { "/$text" }), "${PATH_KEEP}")
+        "search" => if text == "" || text == "?" { "" } else { percent_encode(if text.starts_with("?") { text.clone() } else { "?$text" }, QUERY_KEEP) }
+        "hash" => if text == "" || text == "#" { "" } else { percent_encode(if text.starts_with("#") { text.clone() } else { "#$text" }, HASH_KEEP) }
+        _ => fail fault("the `$name` of a URL cannot be changed; make a new URL", 0)
+    }
+    if name == "search" {
+        if vm.prop(u, "searchParams") is .Obj(list) { vm.objs[list.to_u64()].items = vm.query_items(value) }
+    }
+    let v = vm.str(move value)
+    vm.put_str(u, name, v)
+    vm.refresh_href(url)
+}
+
+/// `?a=1&b=2` as `[a, 1, b, 2]`.
+fn Vm.query_items(mut vm: Vm, query: str) -> Vec<Value> {
+    let out: Vec<Value> = []
+    for pair in (std.text.strip_prefix(query, "?") ?? query.clone()).split("&") {
+        if pair == "" { continue }
+        let eq = find_text(pair, "=", 0) ?? pair.len()
+        for part in [pair[0..eq].clone(), if eq < pair.len() { pair[eq + 1..pair.len()].clone() } else { "" }] {
+            out.push(vm.str(percent_decode(part.replace("+", " "))))
+        }
+    }
+    out
+}
+
+fn Vm.new_params(mut vm: Vm, from: Value) -> Value fails { Fault } {
+    let items: Vec<Value> = []
+    match vm.kind(from) {
+        .None => if !is_nullish(from) { items = vm.query_items(vm.text_of(from)) }
+        .Some(.Plain) => for p in vm.own_pairs(from) {
+            items.push(p.0)
+            items.push(vm.str(vm.text_of(p.1)))
+        }
+        .Some(_) => for pair in vm.iterate(from, 0)? {
+            let kv = vm.items(pair)
+            items.push(vm.str(vm.text_of(arg(kv, 0))))
+            items.push(vm.str(vm.text_of(arg(kv, 1))))
+        }
+    }
+    vm.new_obj(.Params(NO_URL), [], move items)
+}
+
+/// The list as a query, without the question mark.
+pub fn Vm.params_text(vm: Vm, id: u32) -> str {
+    let items = vm.objs[id.to_u64()].items
+    let out = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push(if i % 2 == 0 { "&" } else { "=" }) }
+        out.push(percent_encode(vm.text_of(items[i]), "-_.* ").replace(" ", "+"))
+    }
+    out
+}
+
+fn Vm.params_method(mut vm: Vm, id: u32, name: str, args: Vec<Value>) -> Value fails { Fault } {
+    let at = id.to_u64()
+    let key = vm.text_of(arg(args, 0))
+    let items = vm.objs[at].items.clone()
+    let hits: Vec<Value> = []
+    let others: Vec<Value> = []
+    let place: Option<u64> = .None
+    let i: u64 = 0
+    while i + 1 < items.len() {
+        if vm.text_of(items[i]) == key {
+            hits.push(items[i + 1])
+            if place is .None { place = .Some(others.len()) }
+        } else {
+            others.push(items[i])
+            others.push(items[i + 1])
+        }
+        i += 2
+    }
+    match name {
+        "get" => return hits.get_cloned(0) ?? .Null
+        "getAll" => return vm.array(move hits)
+        "has" => return .Bool(hits.len() > 0)
+        "toString" => return vm.str(vm.params_text(id))
+        "keys" | "values" | "entries" | "forEach" => return vm.map_method(id, name, args)?
+        "append" => {
+            items.push(vm.str(key))
+            items.push(vm.str(vm.text_of(arg(args, 1))))
+        }
+        "set" => {
+            let k = place ?? others.len()
+            items = others.slice(0, k)
+            items.push(vm.str(key))
+            items.push(vm.str(vm.text_of(arg(args, 1))))
+            for n in k..others.len() { items.push(others[n]) }
+        }
+        "delete" => items = move others
+        "sort" => {
+            let pairs = vm.pairs(items)
+            pairs.sort_by { x, y => std.text.cmp(vm.text_of(arg(vm.items(x), 0)), vm.text_of(arg(vm.items(y), 0))) }
+            items.clear()
+            for p in pairs { for x in vm.items(p) { items.push(x) } }
+        }
+        _ => fail fault("search parameters have no `$name` method", 0)
+    }
+    vm.objs[at].items = move items
+    if vm.objs[at].kind is .Params(url) {
+        if url != NO_URL {
+            let query = vm.params_text(id)
+            let v = vm.str(if query == "" { "" } else { "?$query" })
+            vm.put_str(.Obj(url), "search", v)
+            vm.refresh_href(url)
+        }
+    }
+    .Undefined
+}
+
+pub fn percent_encode(s: str, keep: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let b: [u8] = s
+    for c in b {
+        let plain = std.text.is_ascii_alnum(c)
+        if !plain && c < 128 {
+            for i in 0..keep.len() { if keep.byte(i) == c { plain = true } }
+        }
+        if plain { out.push_byte(c) } else {
+            out.push_byte('%')
+            out.push_hex(c.to_u64(), 2, .Upper)
+        }
+    }
+    out.into_str_lossy()
+}
+
+pub fn percent_decode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '%' && i + 2 < s.len() && std.text.is_ascii_hexdigit(s.byte(i + 1)) && std.text.is_ascii_hexdigit(s.byte(i + 2)) {
+            out.push_byte(hex_digit(s.byte(i + 1)) * 16 + hex_digit(s.byte(i + 2)))
+            i += 3
+        } else {
+            out.push_byte(c)
+            i += 1
+        }
+    }
+    out.into_str_lossy()
+}

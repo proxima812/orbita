@@ -52,6 +52,13 @@ fn Parser.statement_inner(mut p: Parser) -> u32 fails { Fault } {
     if p.eat(";")? { return 0 }
     if p.tok.kind != .Word { return p.expr_statement()? }
     let word = p.slice(p.tok.at, p.tok.end)
+    let after = p.peek_tok()?
+    if after.kind == .Punct && after.end == after.at + 1 && p.at(after.at) == ':' && word != "default" {
+        let name = p.take_word()?
+        p.advance()?
+        let body = p.statement()?
+        return p.push(.Labeled(name, body), pos)
+    }
     match word {
         "const" | "let" | "var" => {
             let d = p.declaration()?
@@ -100,13 +107,15 @@ fn Parser.statement_inner(mut p: Parser) -> u32 fails { Fault } {
         }
         "break" => {
             p.advance()?
+            let label = if p.tok.kind == .Word && !p.tok.nl { p.take_word()? } else { 0 }
             p.end_statement()?
-            p.push(.Break, pos)
+            p.push(if label == 0 { .Break } else { .BreakTo(label) }, pos)
         }
         "continue" => {
             p.advance()?
+            let label = if p.tok.kind == .Word && !p.tok.nl { p.take_word()? } else { 0 }
             p.end_statement()?
-            p.push(.Continue, pos)
+            p.push(if label == 0 { .Continue } else { .ContinueTo(label) }, pos)
         }
         "throw" => {
             p.advance()?
@@ -173,7 +182,7 @@ pub fn Parser.block(mut p: Parser) -> u32 fails { Fault } {
 /// `const a = 1, { b } = c` without the trailing semicolon.
 fn Parser.declaration(mut p: Parser) -> u32 fails { Fault } {
     let pos = p.here()
-    let mutable = !p.is_word("const")
+    let how = p.decl_kind()
     p.advance()?
     let out: Vec<u32> = []
     while true {
@@ -183,7 +192,7 @@ fn Parser.declaration(mut p: Parser) -> u32 fails { Fault } {
         if p.eat(":")? { p.skip_type()? }
         let init: u32 = 0
         if p.eat("=")? { init = p.assignment()? }
-        out.push(p.push(.Let(target, init, mutable), at))
+        out.push(p.push(.Let(target, init, how), at))
         if !p.eat(",")? { break }
     }
     if out.len() == 1 { return out[0] }
@@ -194,10 +203,14 @@ fn Parser.declaration(mut p: Parser) -> u32 fails { Fault } {
 fn Parser.function_decl(mut p: Parser) -> u32 fails { Fault } {
     let pos = p.here()
     p.advance()?
-    let _ = p.eat("*")?
+    p.refuse_generator()?
     let name = p.take_word()?
     let f = p.function_rest(name)?
     p.push(.FuncDecl(name, f), pos)
+}
+
+fn Parser.refuse_generator(p: Parser) fails { Fault } {
+    if p.is("*") { fail p.error("generator functions are not supported; build a list instead", p.tok.at) }
 }
 
 /// Parameters, an optional return type and a `{ .. }` body.
@@ -312,6 +325,8 @@ fn Parser.prop_key(mut p: Parser) -> (u32, bool, Option<u32>) fails { Fault } {
     (p.push(.Str(name), pos), false, .Some(name))
 }
 
+fn Parser.decl_kind(p: Parser) -> Decl { if p.is_word("const") { .Const } else if p.is_word("var") { .Var } else { .Let } }
+
 fn Parser.at_declaration(p: Parser) -> bool { p.is_word("const") || p.is_word("let") || p.is_word("var") }
 
 fn Parser.for_statement(mut p: Parser) -> u32 fails { Fault } {
@@ -322,14 +337,14 @@ fn Parser.for_statement(mut p: Parser) -> u32 fails { Fault } {
     let init: u32 = 0
     if p.at_declaration() {
         let at = p.tok.at
-        let mutable = !p.is_word("const")
+        let how = p.decl_kind()
         p.advance()?
         let lp = p.here()
         let target = p.pattern()?
         let of = p.is_word("of")
         if of || p.is_word("in") {
             p.advance()?
-            let bind = p.push(.Let(target, 0, mutable), lp)
+            let bind = p.push(.Let(target, 0, how), lp)
             let iter = p.expression()?
             p.expect(")")?
             let body = p.statement()?
@@ -575,6 +590,7 @@ fn Parser.assign_op(p: Parser) -> Option<BinOp> {
         "^=" => .Some(.BitXor)
         "<<=" => .Some(.Shl)
         ">>=" => .Some(.Shr)
+        ">>>=" => .Some(.UShr)
         _ => .None
     }
 }
@@ -684,6 +700,7 @@ fn Parser.infix(p: Parser) -> Option<(u8, Infix)> {
         ">=" => .Some((7, .Bin(.Ge)))
         "<<" => .Some((8, .Bin(.Shl)))
         ">>" => .Some((8, .Bin(.Shr)))
+        ">>>" => .Some((8, .Bin(.UShr)))
         "+" => .Some((9, .Bin(.Add)))
         "-" => .Some((9, .Bin(.Sub)))
         "*" => .Some((10, .Bin(.Mul)))
@@ -850,7 +867,17 @@ fn Parser.postfix(mut p: Parser) -> u32 fails { Fault } {
         } else if p.is("<") {
             if !p.skip_call_types() { break }
         } else if p.tok.kind == .Tick {
-            fail p.error("tagged templates are not supported", p.tok.at)
+            let (texts, values) = p.template_parts()?
+            let strs: Vec<u32> = []
+            for t in texts {
+                let raw = p.a.intern(p.slice(t.0, t.1).replace("\r\n", "\n"))
+                let cooked = p.a.intern(p.unescape(t.0, t.1))
+                strs.push(raw)
+                strs.push(cooked)
+            }
+            let list = p.a.list(strs)
+            let holes = p.a.list(values)
+            e = p.push(.Tagged(e, list, holes), at)
         } else {
             break
         }
@@ -861,6 +888,7 @@ fn Parser.postfix(mut p: Parser) -> u32 fails { Fault } {
 
 fn Parser.function_expr(mut p: Parser) -> u32 fails { Fault } {
     p.advance()?
+    p.refuse_generator()?
     let name: u32 = 0
     if p.tok.kind == .Word { name = p.take_word()? }
     p.function_rest(name)?
@@ -935,7 +963,11 @@ fn Parser.object(mut p: Parser) -> u32 fails { Fault } {
             if p.is_word("async") {
                 let next = p.peek_tok()?
                 if next.kind == .Word { p.advance()? }
+            } else if p.is_word("get") || p.is_word("set") {
+                let next = p.peek_tok()?
+                if next.kind == .Word { fail p.error("getters and setters are not supported; use a method or a plain value", p.tok.at) }
             }
+            p.refuse_generator()?
             let (key, computed, plain) = p.prop_key()?
             let v: u32 = 0
             if p.eat(":")? {
@@ -988,8 +1020,25 @@ fn Parser.regex(mut p: Parser) -> u32 fails { Fault } {
 /// and expressions in reading order.
 pub fn Parser.template(mut p: Parser) -> u32 fails { Fault } {
     let pos = p.here()
-    let open = p.tok.at
+    let (texts, values) = p.template_parts()?
     let parts: Vec<u32> = []
+    for i in 0..texts.len() {
+        let (from, to) = texts[i]
+        if to > from {
+            let id = p.a.intern(p.unescape(from, to))
+            parts.push(p.push(.Str(id), pos))
+        }
+        if i < values.len() { parts.push(values[i]) }
+    }
+    let ids = p.a.list(parts)
+    p.push(.Template(ids), pos)
+}
+
+/// The texts of a template literal, as places in the source, and the values between them.
+fn Parser.template_parts(mut p: Parser) -> (Vec<(u64, u64)>, Vec<u32>) fails { Fault } {
+    let open = p.tok.at
+    let texts: Vec<(u64, u64)> = []
+    let values: Vec<u32> = []
     let i = open + 1
     let from = i
     while true {
@@ -1004,20 +1053,16 @@ pub fn Parser.template(mut p: Parser) -> u32 fails { Fault } {
             i += 1
             continue
         }
-        if i > from {
-            let id = p.a.intern(p.unescape(from, i))
-            parts.push(p.push(.Str(id), pos))
-        }
+        texts.push((from, i))
         if !hole { break }
         p.jump(i + 2)?
-        parts.push(p.expression()?)
+        values.push(p.expression()?)
         if !p.is("}") { fail p.error("expected `}` but found ${p.shown()}", p.tok.at) }
         i = p.tok.end
         from = i
     }
     p.jump(i + 1)?
-    let ids = p.a.list(parts)
-    p.push(.Template(ids), pos)
+    (texts, values)
 }
 
 // Types: read past, never kept

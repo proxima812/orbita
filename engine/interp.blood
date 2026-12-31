@@ -5,14 +5,32 @@ const MAX_CALLS: u64 = 220
 
 /// How a statement ended.
 @derive(Copy)
-pub enum Flow { Next, Return(Value), Break, Continue }
+pub enum Flow { Next, Return(Value), Break, Continue, BreakTo(u32), ContinueTo(u32) }
 
 // Scopes
 
 pub fn Vm.push_scope(mut vm: Vm, parent: u32) -> u32 {
     let id = vm.scopes.len().to_u32()
-    vm.scopes.push(Scope { parent, vars: [] })
+    vm.scopes.push(Scope { parent, vars: [], func: false })
     id
+}
+
+/// A scope for the body of a function, which is where its `var` names go.
+pub fn Vm.push_body(mut vm: Vm, parent: u32) -> u32 {
+    let id = vm.push_scope(parent)
+    vm.scopes[id.to_u64()].func = true
+    id
+}
+
+/// The scope a `var` inside `scope` belongs to.
+fn Vm.body_scope(vm: Vm, scope: u32) -> u32 {
+    let s = scope
+    while !vm.scopes[s.to_u64()].func {
+        let up = vm.scopes[s.to_u64()].parent
+        if up == 0 || up == NO_SCOPE { break }
+        s = up
+    }
+    s
 }
 
 /// Drops `scope`, and any left above it, when no closure has been made since `mark`.
@@ -87,10 +105,14 @@ fn Vm.exec(mut vm: Vm, id: u32, scope: u32) -> Flow fails { Fault } {
     let pos = vm.a.pos[id.to_u64()]
     match vm.a.node(id) {
         .Nop | .FuncDecl(_, _) => .Next
-        .Let(target, init, mutable) => {
+        .Let(target, init, how) => {
             let v: Value = .Undefined
+            // A second `var x` leaves the first one alone.
+            if init == 0 && how == .Var {
+                if vm.a.node(target) is .Ident(name) { if vm.lookup(vm.body_scope(scope), name) is .Some(_) { return .Next } }
+            }
             if init != 0 { v = vm.eval(init, scope)? }
-            vm.bind(target, v, scope, .Some(mutable))?
+            vm.bind(target, v, scope, .Some(how))?
             .Next
         }
         .Decls(ids) => {
@@ -113,21 +135,25 @@ fn Vm.exec(mut vm: Vm, id: u32, scope: u32) -> Flow fails { Fault } {
             vm.pop_scope(inner, mark)
             f
         }
+        .Labeled(name, body) => {
+            vm.label = name
+            let f = vm.exec(body, scope)?
+            vm.label = 0
+            if (f is .BreakTo(to)) && to == name { .Next } else { f }
+        }
         .While(cond, body) => {
+            let label = vm.take_label()
             while true {
                 let t = vm.eval(cond, scope)?
                 if !truthy(vm, t) { break }
-                let f = vm.exec(body, scope)?
-                if f is .Break { break }
-                if f is .Return(_) { return f }
+                if leaves(vm.exec(body, scope)?, label) is .Some(f) { return f }
             }
             .Next
         }
         .DoWhile(body, cond) => {
+            let label = vm.take_label()
             while true {
-                let f = vm.exec(body, scope)?
-                if f is .Break { break }
-                if f is .Return(_) { return f }
+                if leaves(vm.exec(body, scope)?, label) is .Some(f) { return f }
                 let t = vm.eval(cond, scope)?
                 if !truthy(vm, t) { break }
             }
@@ -135,17 +161,22 @@ fn Vm.exec(mut vm: Vm, id: u32, scope: u32) -> Flow fails { Fault } {
         }
         .For(head, body) => vm.exec_for(head, body, scope)?
         .ForOf(bind, iter, body) => {
+            let label = vm.take_label()
             let v = vm.eval(iter, scope)?
             let items = vm.iterate(v, pos)?
-            vm.exec_each(bind, move items, body, scope)?
+            vm.exec_each(bind, move items, body, scope, label)?
         }
         .ForIn(bind, iter, body) => {
+            let label = vm.take_label()
             let v = vm.eval(iter, scope)?
-            let items = vm.key_values(v)
-            vm.exec_each(bind, move items, body, scope)?
+            let items: Vec<Value> = []
+            for p in vm.own_pairs(v) { items.push(p.0) }
+            vm.exec_each(bind, move items, body, scope, label)?
         }
         .Break => .Break
         .Continue => .Continue
+        .BreakTo(to) => .BreakTo(to)
+        .ContinueTo(to) => .ContinueTo(to)
         .Throw(e) => {
             let val = vm.eval(e, scope)?
             let msg = vm.text_of(val)
@@ -167,7 +198,21 @@ fn Vm.exec(mut vm: Vm, id: u32, scope: u32) -> Flow fails { Fault } {
     }
 }
 
+/// The label written before the loop that starts now.
+fn Vm.take_label(mut vm: Vm) -> u32 { std.mem.replace(mut vm.label, 0) }
+
+/// What a loop answers when its body ends with `f`, or `None` to go around again.
+fn leaves(f: Flow, label: u32) -> Option<Flow> {
+    match f {
+        .Next | .Continue => .None
+        .Break => .Some(.Next)
+        .ContinueTo(to) => if to == label && label != 0 { .None } else { .Some(f) }
+        .Return(_) | .BreakTo(_) => .Some(f)
+    }
+}
+
 fn Vm.exec_for(mut vm: Vm, head: Ids, body: u32, scope: u32) -> Flow fails { Fault } {
+    let label = vm.take_label()
     let mark = vm.closures
     let s = vm.push_scope(scope)
     let init = vm.a.item(head, 0)
@@ -180,9 +225,7 @@ fn Vm.exec_for(mut vm: Vm, head: Ids, body: u32, scope: u32) -> Flow fails { Fau
             if !truthy(vm, t) { break }
         }
         let before = vm.closures
-        let f = vm.exec(body, s)?
-        if f is .Break { break }
-        if f is .Return(_) { return f }
+        if leaves(vm.exec(body, s)?, label) is .Some(f) { return f }
         // A closure keeps the variables of its own turn, so the next turn gets a copy.
         if vm.closures != before {
             let vars = vm.scopes[s.to_u64()].vars.clone()
@@ -195,15 +238,14 @@ fn Vm.exec_for(mut vm: Vm, head: Ids, body: u32, scope: u32) -> Flow fails { Fau
     .Next
 }
 
-fn Vm.exec_each(mut vm: Vm, bind: u32, move items: Vec<Value>, body: u32, scope: u32) -> Flow fails { Fault } {
+fn Vm.exec_each(mut vm: Vm, bind: u32, move items: Vec<Value>, body: u32, scope: u32, label: u32) -> Flow fails { Fault } {
     for v in items {
         let mark = vm.closures
         let s = vm.push_scope(scope)
-        if vm.a.node(bind) is .Let(target, _, mutable) { vm.bind(target, v, s, .Some(mutable))? }
+        if vm.a.node(bind) is .Let(target, _, how) { vm.bind(target, v, s, .Some(how))? }
         let f = vm.exec(body, s)?
         vm.pop_scope(s, mark)
-        if f is .Break { break }
-        if f is .Return(_) { return f }
+        if leaves(f, label) is .Some(left) { return left }
     }
     .Next
 }
@@ -221,7 +263,7 @@ fn Vm.exec_try(mut vm: Vm, body: u32, bind: u32, handler: u32, last: u32, scope:
                 v = vm.new_error(msg)
             }
             let s = vm.push_scope(scope)
-            if bind != 0 { vm.bind(bind, v, s, .Some(true))? }
+            if bind != 0 { vm.bind(bind, v, s, .Some(.Let))? }
             result = try { vm.exec(handler, s)? }
         }
     }
@@ -265,14 +307,14 @@ fn Vm.exec_switch(mut vm: Vm, on: u32, cases: Ids, scope: u32) -> Flow fails { F
 
 // Patterns
 
-/// Binds `v` to a pattern: new variables when `declare` says whether they are mutable, existing
-/// ones otherwise.
-fn Vm.bind(mut vm: Vm, target: u32, v: Value, scope: u32, declare: Option<bool>) fails { Fault } {
+/// Binds `v` to a pattern: new variables when `declare` says of which kind, existing ones
+/// otherwise.
+fn Vm.bind(mut vm: Vm, target: u32, v: Value, scope: u32, declare: Option<Decl>) fails { Fault } {
     let pos = vm.a.pos[target.to_u64()]
     match vm.a.node(target) {
         .Nop => {}
         .Ident(name) => {
-            if declare is .Some(mutable) { vm.declare(scope, name, v, mutable) } else { vm.assign_name(scope, name, v, pos)? }
+            if declare is .Some(how) { vm.declare(if how == .Var { vm.body_scope(scope) } else { scope }, name, v, how != .Const) } else { vm.assign_name(scope, name, v, pos)? }
         }
         .Member(obj, name, _) => {
             let o = vm.eval(obj, scope)?
@@ -429,7 +471,15 @@ pub fn Vm.eval(mut vm: Vm, id: u32, scope: u32) -> Value fails { Fault } {
             vm.short = false
             v
         }
-        .Call(callee, args, optional) => vm.eval_call(callee, args, optional, scope, pos)?
+        .Call(callee, args, optional) => vm.eval_call(callee, args, optional, .Undefined, scope, pos)?
+        .Tagged(tag, texts, values) => {
+            let raw: Vec<Value> = []
+            let cooked: Vec<Value> = []
+            for i in 0..texts.n { if i % 2 == 0 { raw.push(.Str(vm.a.item(texts, i))) } else { cooked.push(.Str(vm.a.item(texts, i))) } }
+            let strings = vm.array(move cooked)
+            vm.put_str(strings, "raw", vm.array(move raw))
+            vm.eval_call(tag, values, false, strings, scope, pos)?
+        }
         .New(callee, args) => {
             let f = vm.eval(callee, scope)?
             let list = vm.eval_list(args, scope)?
@@ -494,14 +544,22 @@ pub fn Vm.eval_list(mut vm: Vm, ids: Ids, scope: u32) -> Vec<Value> fails { Faul
 
 /// Copies the own properties of `from` onto `to`.
 pub fn Vm.assign_from(mut vm: Vm, to: Value, from: Value) {
-    let .Obj(id) = from else { return }
-    let at = id.to_u64()
-    if vm.objs[at].kind is .Array {
-        let items = vm.objs[at].items.clone()
-        for i in 0..items.len() { vm.put_str(to, num_text(i.to_f64()), items[i]) }
+    if (from is .Str(_)) || vm.is_array(from) {
+        for p in vm.own_pairs(from) {
+            let name = vm.text_of(p.0)
+            if (to is .Obj(id)) && vm.is_array(to) {
+                let k = index_of_text(name) ?? continue
+                let items = vm.objs[id.to_u64()].items.clone()
+                while items.len() <= k { items.push(.Undefined) }
+                items[k] = p.1
+                vm.objs[id.to_u64()].items = move items
+            } else { vm.put_str(to, name, p.1) }
+        }
         return
     }
-    let keys = vm.objs[at].keys.clone()
+    let .Obj(id) = from else { return }
+    let own = vm.holder(id) ?? return
+    let keys = vm.objs[own.to_u64()].keys.clone()
     for k in keys { vm.put(to, k, vm.own(id, k) ?? .Undefined) }
 }
 
@@ -557,7 +615,8 @@ fn Vm.eval_unary(mut vm: Vm, op: UnaryOp, e: u32, scope: u32) -> Value fails { F
 
 fn Vm.remove_key(mut vm: Vm, o: Value, name: u32) {
     let .Obj(id) = o else { return }
-    let at = id.to_u64()
+    let own = vm.holder(id) ?? return
+    let at = own.to_u64()
     if vm.objs[at].find(name) is .Some(i) {
         let _ = vm.objs[at].keys.remove(i) ?? 0
         let _ = vm.objs[at].items.remove(i) ?? Value.Undefined
@@ -610,14 +669,11 @@ pub fn Vm.binary(mut vm: Vm, op: BinOp, x: Value, y: Value, pos: u32) -> Value f
         .BitXor => .Num((to_int32(vm.num_of(x)) ^ to_int32(vm.num_of(y))).to_f64())
         .Shl => .Num((to_int32(vm.num_of(x)).to_u32() << (to_int32(vm.num_of(y)).to_u32() & 31)).to_i32().to_f64())
         .Shr => .Num((to_int32(vm.num_of(x)) >> (to_int32(vm.num_of(y)) & 31)).to_f64())
+        .UShr => .Num((to_int32(vm.num_of(x)).to_u32() >> (to_int32(vm.num_of(y)).to_u32() & 31)).to_f64())
         .In => {
             let .Obj(id) = y else { fail fault("the right side of `in` must be an object", pos) }
             let name = vm.a.intern(vm.text_of(x))
-            if vm.objs[id.to_u64()].kind is .Array {
-                let n = vm.num_of(x)
-                return .Bool(n >= 0.0 && n < vm.objs[id.to_u64()].items.len().to_f64())
-            }
-            .Bool(vm.own(id, name) is .Some(_))
+            .Bool(vm.has_own(id, name))
         }
         .InstanceOf => {
             let r = match (vm.kind(x), y) {
@@ -626,6 +682,9 @@ pub fn Vm.binary(mut vm: Vm, op: BinOp, x: Value, y: Value, pos: u32) -> Value f
                 (.Some(.MapObj), .Native(.MapNs)) => true
                 (.Some(.SetObj), .Native(.SetNs)) => true
                 (.Some(.Error), .Native(.ErrorNs)) => true
+                (.Some(.Regex(_, _)), .Native(.RegExpNs)) => true
+                (.Some(.Params(_)), .Native(.ParamsNs)) => true
+                (.Some(.Plain), .Native(.UrlNs)) => if x is .Obj(id) { vm.url_text(id) is .Some(_) } else { false }
                 (.Some(_), .Native(.ObjectNs)) => true
                 _ => false
             }
@@ -656,7 +715,8 @@ fn Vm.ordered(vm: Vm, op: BinOp, x: Value, y: Value) -> bool {
 
 // Calls
 
-fn Vm.eval_call(mut vm: Vm, callee: u32, args: Ids, optional: bool, scope: u32, pos: u32) -> Value fails { Fault } {
+/// Calls `callee`. `lead` goes before the other arguments unless it is `undefined`.
+fn Vm.eval_call(mut vm: Vm, callee: u32, args: Ids, optional: bool, lead: Value, scope: u32, pos: u32) -> Value fails { Fault } {
     let recv: Value = .Undefined
     let f: Value = .Undefined
     let method: u32 = 0
@@ -697,6 +757,11 @@ fn Vm.eval_call(mut vm: Vm, callee: u32, args: Ids, optional: bool, scope: u32, 
         }
     }
     let list = vm.eval_list(args, scope)?
+    if !(lead is .Undefined) {
+        let all: Vec<Value> = [lead]
+        for x in list { all.push(x) }
+        list = move all
+    }
     if method != 0 { return placed(try { vm.call_method(recv, method, list)? }, pos)? }
     if !vm.is_callable(f) {
         let what = match vm.a.node(callee) {
@@ -711,7 +776,7 @@ fn Vm.eval_call(mut vm: Vm, callee: u32, args: Ids, optional: bool, scope: u32, 
 pub fn Vm.is_callable(vm: Vm, f: Value) -> bool {
     match f {
         .Native(_) => true
-        .Obj(id) => vm.objs[id.to_u64()].kind is .Func(_, _)
+        .Obj(id) => vm.objs[id.to_u64()].kind is .Func(_, _) | .Bound(_, _)
         _ => false
     }
 }
@@ -719,12 +784,13 @@ pub fn Vm.is_callable(vm: Vm, f: Value) -> bool {
 /// Calls a script function or a built-in one.
 pub fn Vm.call(mut vm: Vm, f: Value, args: Vec<Value>, this: Value) -> Value fails { Fault } {
     if f is .Native(n) { return vm.call_native(n, args, this)? }
+    if vm.kind(f) is .Some(.Bound(n, state)) { return vm.call_native(n, args, .Obj(state))? }
     let .Some(.Func(def, outer)) = vm.kind(f) else { fail fault("this value is not a function", 0) }
     vm.depth += 1
     if vm.depth > MAX_CALLS { fail fault("functions call each other too deeply", 0) }
     let d = vm.a.funcs[def.to_u64()]
     let mark = vm.closures
-    let scope = vm.push_scope(outer)
+    let scope = vm.push_body(outer)
     if !(this is .Undefined) {
         let name = vm.a.intern("this")
         vm.declare(scope, name, this, false)
@@ -735,9 +801,9 @@ pub fn Vm.call(mut vm: Vm, f: Value, args: Vec<Value>, this: Value) -> Value fai
             let tail: Vec<Value> = []
             for k in i.to_u64()..args.len() { tail.push(args[k]) }
             let arr = vm.array(move tail)
-            vm.bind(rest, arr, scope, .Some(true))?
+            vm.bind(rest, arr, scope, .Some(.Let))?
         } else {
-            vm.bind(p, args.get_cloned(i.to_u64()) ?? .Undefined, scope, .Some(true))?
+            vm.bind(p, args.get_cloned(i.to_u64()) ?? .Undefined, scope, .Some(.Let))?
         }
     }
     let result: Value = .Undefined
@@ -767,7 +833,7 @@ pub fn Vm.iterate(mut vm: Vm, v: Value, pos: u32) -> Vec<Value> fails { Fault } 
             let o = vm.objs[id.to_u64()]
             match o.kind {
                 .Array | .SetObj => o.items.clone()
-                .MapObj => {
+                .MapObj | .Params(_) => {
                     let flat = o.items.clone()
                     vm.pairs(flat)
                 }
@@ -786,18 +852,5 @@ pub fn Vm.pairs(mut vm: Vm, flat: Vec<Value>) -> Vec<Value> {
         out.push(vm.array([flat[i], flat[i + 1]]))
         i += 2
     }
-    out
-}
-
-/// The property names of `v` as text values.
-pub fn Vm.key_values(mut vm: Vm, v: Value) -> Vec<Value> {
-    let out: Vec<Value> = []
-    let .Obj(id) = v else { return out }
-    let at = id.to_u64()
-    if vm.objs[at].kind is .Array {
-        for i in 0..vm.objs[at].items.len() { out.push(vm.str(num_text(i.to_f64()))) }
-        return out
-    }
-    for k in vm.objs[at].keys { out.push(.Str(k)) }
     out
 }

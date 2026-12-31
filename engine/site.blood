@@ -115,7 +115,7 @@ fn Vm.static_paths(mut vm: Vm, unit: u32) -> Value fails { Fault } {
     let u = unit.to_u64()
     if vm.units[u].kind != .Component { return vm.prop(vm.units[u].exports, "getStaticPaths") }
     let script = vm.units[u].parsed.script
-    let scope = vm.push_scope(vm.units[u].scope)
+    let scope = vm.push_body(vm.units[u].scope)
     vm.hoist(script, scope)
     let name = vm.a.intern("getStaticPaths")
     for i in 0..script.n {
