@@ -1,0 +1,42 @@
+---
+import { link } from "../lib/wall";
+const { title, description } = Astro.props;
+---
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={Astro.url.href} />
+    <link rel="icon" href={link("/favicon.svg")} type="image/svg+xml" />
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>
+
+<style is:global>
+  :root {
+    --wall: #2345dd;
+    --ink: #14151d;
+    --mat: #ffffff;
+    --soft: #5a5d6e;
+    --line: #dcdee8;
+  }
+  .white { --hold: #ffffff; }
+  .green { --hold: #2fd07c; }
+  .yellow { --hold: #ffd21f; }
+  .orange { --hold: #ff7d33; }
+  .pink { --hold: #ff78b5; }
+  .black { --hold: #14151d; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--mat); color: var(--ink); font: 1.125rem/1.55 "Segoe UI", system-ui, sans-serif; }
+  h1, h2 { font-weight: 900; letter-spacing: -0.035em; line-height: 0.98; text-wrap: balance; margin: 0; }
+  h2 { font-size: clamp(2rem, 5vw, 3.25rem); }
+  a { color: inherit; text-underline-offset: 0.2em; }
+  :focus-visible { outline: 3px solid var(--wall); outline-offset: 3px; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>

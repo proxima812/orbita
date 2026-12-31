@@ -1,0 +1,29 @@
+---
+import Base from "../../layouts/Base.astro";
+import { allRides, count, link, slug, tagCounts } from "../../lib/site";
+
+const rides = await allRides();
+const years = Object.entries(Object.groupBy(rides, (r) => r.data.date.getUTCFullYear())).reverse();
+---
+<Base title="Метки">
+  <h1>Метки</h1>
+  <ul class="tags">
+    {tagCounts(rides).map(([tag, n]) => <li><a href={link(`/tags/${slug(tag)}/`)}>{tag}</a> {count(n, "поездка", "поездки", "поездок")}</li>)}
+  </ul>
+  <h2>По годам</h2>
+  {years.map(([year, list]) => (
+    <section>
+      <h3>{year}</h3>
+      <ul>{list.map((r) => <li><a href={link(`/rides/${r.id}/`)}>{r.data.title}</a>, {r.data.distance} км</li>)}</ul>
+    </section>
+  ))}
+</Base>
+
+<style>
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { padding: 0.25rem 0; }
+  .tags { columns: 16rem; }
+  h2 { font-size: 2rem; margin: 3rem 0 0; }
+  section { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 2rem; padding: 1.25rem 0; border-bottom: 1px solid var(--line); }
+  h3 { margin: 0.25rem 0 0; font-size: 1.5rem; }
+</style>

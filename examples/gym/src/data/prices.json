@@ -1,0 +1,7 @@
+[
+  { "name": "One visit", "price": 13.5, "note": "Stay as long as you like" },
+  { "name": "Ten visits", "price": 115, "visits": 10, "note": "Share the card with anyone" },
+  { "name": "A month", "price": 59, "note": "Stops by itself, no contract" },
+  { "name": "Shoes", "price": 4, "note": "Sizes 27 to 50" },
+  { "name": "Chalk bag", "price": 0, "note": "Leave a shoe as a deposit" }
+]

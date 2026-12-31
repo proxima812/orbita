@@ -1,4 +1,4 @@
-# Tests every change, and publishes docs/ to GitHub Pages when it lands on main.
+# Tests every change, and publishes docs/ and examples/ to GitHub Pages when it lands on main.
 name: Site
 
 on:
@@ -52,10 +52,11 @@ jobs:
           blood check
           blood test
 
-      - name: Build the documentation
+      - name: Build the documentation and the examples
         run: |
           blood build orbita.main --release -o orbita
-          ./orbita build docs
+          sh examples/build.sh ./orbita
+          node tests/links.mjs docs/dist orbita
 
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.ref == 'refs/heads/main'

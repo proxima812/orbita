@@ -4,7 +4,7 @@ import { link, repo } from "../lib/site";
 interface Props { title: string; description?: string }
 const { title, description = "A static site engine written in Blood." } = Astro.props;
 const here = Astro.url.pathname;
-const nav = [["/guide/start/", "Guide"], ["/guide/differences/", "Compared with Astro"]];
+const nav = [["/guide/start/", "Guide"], ["/#examples", "Examples"], ["/guide/differences/", "Compared with Astro"]];
 ---
 <!DOCTYPE html>
 <html lang="en">

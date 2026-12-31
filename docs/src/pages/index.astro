@@ -5,7 +5,7 @@ import Base from "../layouts/Base.astro";
 import Orbits from "../components/Orbits.astro";
 import Greeting from "../components/Greeting.astro";
 import source from "../components/Greeting.astro?raw";
-import { link } from "../lib/site";
+import { examples, link, repo } from "../lib/site";
 
 const guide = (await getCollection("guide")).sort((a, b) => a.data.order - b.data.order);
 ---
@@ -46,6 +46,18 @@ const guide = (await getCollection("guide")).sort((a, b) => a.data.order - b.dat
       </div>
     </section>
 
+    <section id="examples">
+      <h2>Sites built with it</h2>
+      <div class="sites">
+        {examples.map((site) => (
+          <article>
+            <a href={link(`/examples/${site.id}/`)}><img src={link(`/shots/${site.id}.png`)} alt="" width="1360" height="850" loading="lazy" />{site.title}</a>
+            <p>{site.text} <a href={`${repo}/tree/main/examples/${site.id}`} aria-label={`Source of ${site.title.toLowerCase()}`}>Source</a></p>
+          </article>
+        ))}
+      </div>
+    </section>
+
     <section>
       <h2>In the guide</h2>
       <ol>
@@ -73,12 +85,16 @@ const guide = (await getCollection("guide")).sort((a, b) => a.data.order - b.dat
   .result { background: white; border: 1px solid var(--line); border-radius: 10px; padding: 0.5rem 1.25rem; }
   .island button { font: inherit; padding: 0.6rem 1.1rem; border: 0; border-radius: 8px; background: var(--ink); color: white; cursor: pointer; }
   .island button:disabled { opacity: 0.6; cursor: default; }
+  .sites { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2rem; }
+  .sites img { display: block; width: 100%; height: auto; margin-bottom: 0.75rem; border: 1px solid var(--line); }
+  .sites article > a { font-weight: 600; }
+  .sites p { margin: 0.25rem 0 0; color: var(--soft); }
   ol { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
   li { display: grid; grid-template-columns: 16rem 1fr; gap: 0.25rem 2rem; padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
   li a { font-weight: 600; }
   li span { color: var(--soft); }
   @media (max-width: 48rem) {
-    .intro, .pair, li { grid-template-columns: 1fr; }
+    .intro, .pair, .sites, li { grid-template-columns: 1fr; }
     .intro svg { max-width: 18rem; }
   }
 </style>

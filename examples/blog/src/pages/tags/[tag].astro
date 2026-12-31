@@ -1,0 +1,19 @@
+---
+import Base from "../../layouts/Base.astro";
+import Ride from "../../components/Ride.astro";
+import { allRides, slug, tagCounts } from "../../lib/site";
+
+export async function getStaticPaths() {
+  const rides = await allRides();
+  return tagCounts(rides).map(([tag]) => ({
+    params: { tag: slug(tag) },
+    props: { tag, rides: rides.filter((r) => r.data.tags.includes(tag)) },
+  }));
+}
+
+const { tag, rides } = Astro.props;
+---
+<Base title={`Метка «${tag}»`}>
+  <h1>{tag[0].toUpperCase() + tag.slice(1)}</h1>
+  {rides.map((ride) => <Ride {ride} />)}
+</Base>

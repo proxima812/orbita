@@ -1,0 +1,153 @@
+---
+import Page from "../layouts/Page.astro";
+import Wall from "../components/Wall.astro";
+import routes from "../data/routes.yaml";
+import hours from "../data/hours.yaml";
+import prices from "../data/prices.json";
+import { idOf } from "../lib/wall";
+
+const euro = new Intl.NumberFormat("en-US", { style: "currency", currency: "EUR" });
+const money = (n) => (n === 0 ? "Free" : euro.format(n).replace(".00", ""));
+const day = (date) => date.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+const hour = (h) => `${h}:00`;
+const single = prices.find((p) => p.name === "One visit").price;
+const hardest = Math.max(...routes.map((r) => r.grade));
+const newest = routes.map((r) => r.set).sort((a, b) => b - a)[0];
+const questions = [
+  ["I have never climbed. Can I just turn up?", "Yes. Someone at the desk shows you how to fall, which takes ten minutes, and then the wall is yours."],
+  ["Do I need a partner?", "No. There are no ropes, so nobody has to hold one."],
+  ["What should I wear?", "Anything you can crouch in. Leave rings at home."],
+  ["What do the colours mean?", "Each colour is one route. Follow it from the mat to the line at the top, and ignore the others."],
+];
+---
+<Page title="Overhang, a bouldering gym" description="Four-metre walls, thick mats and new routes every Tuesday.">
+  <div class="wall" client:load client:module={`${import.meta.env.BASE_URL.replace(/\/$/, "")}/islands/wall.js`}>
+    <header>
+      <a href="#top" class="name">Overhang</a>
+      <nav aria-label="Main"><a href="#routes">Routes</a><a href="#hours">Hours</a><a href="#prices">Prices</a></nav>
+    </header>
+    <div class="picture"><Wall {routes} /></div>
+    <main id="top">
+      <h1>Fall off as often as you like</h1>
+      <p>Overhang is a bouldering gym: walls four metres high, mats up to your knees, no ropes. New routes go up every Tuesday.</p>
+      <a class="go" href="#prices">Climb for {money(single)}</a>
+    </main>
+    <ul aria-label="Routes on this wall">
+      {routes.map((r) => <li class={r.colour}><a href={`#${idOf(r)}`} data-for={idOf(r)}><i />{r.name}</a></li>)}
+    </ul>
+  </div>
+
+  <section id="routes">
+    <h2>Six routes on the front wall</h2>
+    <p>Last changed on {day(newest)}. Difficulty goes from 1, which is a ladder, to {hardest}, which is not.</p>
+    <table>
+      <thead><tr><th>Route</th><th>Difficulty</th><th class="wide">Holds</th><th class="wide">Set by</th></tr></thead>
+      <tbody>
+        {routes.map((r) => (
+          <tr id={idOf(r)} class={r.colour}>
+            <th scope="row"><i />{r.name}</th>
+            <td><span class="bar" style={{ width: `${(r.grade / hardest) * 70}%` }} />{r.grade}</td>
+            <td class="wide">{r.holds}</td>
+            <td class="wide">{r.setter}, {day(r.set)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="hours" client:idle client:module={`${import.meta.env.BASE_URL.replace(/\/$/, "")}/islands/today.js`} client:props={{ hours: hours.map(({ open, close }) => ({ open, close })) }}>
+    <h2>Hours</h2>
+    <p><output>Open every day of the week.</output></p>
+    <table>
+      <thead><tr><th>Day</th><th>Open</th><th>Class</th></tr></thead>
+      <tbody>
+        {hours.map((h) => (
+          <tr>
+            <th scope="row">{h.day}</th>
+            <td>{hour(h.open)} to {hour(h.close)}</td>
+            <td>{h.class && `${h.class}, ${hour(h.at)}`}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="prices">
+    <h2>Prices</h2>
+    <dl>
+      {prices.map(({ name, price, visits, note }) => (
+        <div>
+          <dt>{name}</dt>
+          <dd><b>{money(price)}</b><span>{note}{visits && `, ${money(price / visits)} a visit`}</span></dd>
+        </div>
+      ))}
+    </dl>
+  </section>
+
+  <section>
+    <h2>Before your first visit</h2>
+    <div>{questions.map(([q, a]) => <details><summary>{q}</summary><p>{a}</p></details>)}</div>
+  </section>
+
+  <footer>Overhang does not exist. It is an example of a site built with <a href="https://github.com/proxima812/orbita">Orbita</a>.</footer>
+</Page>
+
+<style>
+  .wall { position: relative; background: var(--wall); /* the bolts every wall has */ --bolt: radial-gradient(circle, #1731a8 0.25rem, transparent 0.28rem); background-image: var(--bolt), var(--bolt); background-size: 4.5rem 9rem; background-position: 0 0, 2.25rem 4.5rem; color: #fff; min-height: min(100vh, 56rem); display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+  .wall :focus-visible { outline-color: #fff; }
+  .picture { position: absolute; inset: 5.5rem 2rem 4.5rem 46%; }
+  header, main, ul { position: relative; padding-inline: clamp(1.25rem, 4vw, 3.5rem); }
+  header { display: flex; justify-content: space-between; align-items: baseline; padding-top: 1.5rem; }
+  .name { font-weight: 900; font-size: 1.5rem; letter-spacing: -0.035em; text-decoration: none; }
+  nav { display: flex; gap: 1.5rem; }
+  .name, nav a, main p { background: var(--wall); box-shadow: 0 0 0 0.35rem var(--wall); }
+  nav a { text-decoration: none; }
+  nav a:hover { text-decoration: underline; }
+  main { align-self: center; padding-block: 3rem; width: 46%; box-sizing: border-box; }
+  h1 { font-size: clamp(3rem, 6.4vw, 6rem); }
+  main p { width: fit-content; font-size: 1.25rem; max-width: 30rem; margin: 1.5rem 0 2rem; }
+  .go { display: inline-block; background: #ffd21f; color: var(--ink); font-weight: 700; text-decoration: none; padding: 0.85rem 1.5rem; }
+  .go:hover { background: #fff; }
+  .wall ul { list-style: none; margin: 0; padding-block: 1rem; display: flex; flex-wrap: wrap; gap: 0.25rem 1.75rem; background: #1a35b4; }
+  .wall li a { display: flex; align-items: center; gap: 0.5rem; text-decoration: none; padding: 0.35rem 0; }
+  .wall li a:hover, .wall li a[aria-pressed="true"] { text-decoration: underline; text-decoration-thickness: 2px; }
+  i { flex: none; display: inline-block; width: 1.1rem; height: 0.9rem; border-radius: 55% 45% 60% 40%; background: var(--hold); }
+  section { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 1rem 4rem; max-width: 78rem; margin: 0 auto; padding: clamp(3rem, 8vw, 6rem) clamp(1.25rem, 4vw, 3.5rem) 0; align-items: start; }
+  section > p { margin: 0; grid-column: 1; color: var(--soft); }
+  section > table, section > dl, section > div { grid-column: 2; grid-row: 1 / span 3; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; font-weight: 400; padding: 0.8rem 1rem 0.8rem 0; border-bottom: 1px solid var(--line); }
+  thead th { color: var(--soft); font-size: 0.9375rem; padding-top: 0; }
+  tbody th { font-weight: 700; }
+  tbody th i { margin-right: 0.65rem; box-shadow: 0 0 0 1.5px var(--ink); }
+  td:nth-child(2) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #routes td:nth-child(2) { width: 40%; }
+  tr:target { background: #eef1ff; }
+  tr[aria-current] { background: #ffd21f; }
+  tr[aria-current] > :first-child { box-shadow: -0.75rem 0 0 #ffd21f; }
+  .bar { display: inline-block; height: 0.75rem; margin-right: 0.6rem; background: var(--wall); }
+  dl { margin: 0; }
+  dl div { display: grid; grid-template-columns: 9rem 1fr; padding: 0.8rem 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+  dt { font-weight: 700; }
+  dd { margin: 0; color: var(--soft); display: flex; align-items: baseline; }
+  dd b { flex: none; width: 6.75rem; font-size: 1.75rem; font-weight: 900; letter-spacing: -0.03em; color: var(--ink); }
+  summary { cursor: pointer; font-weight: 700; padding: 0.8rem 0; }
+  details { border-bottom: 1px solid var(--line); }
+  details p { margin: 0 0 1.25rem; max-width: 38rem; }
+  footer { max-width: 78rem; margin: 0 auto; padding: 6rem clamp(1.25rem, 4vw, 3.5rem) 2.5rem; color: var(--soft); font-size: 1rem; }
+  @media (max-width: 56rem) {
+    .wall { grid-template-rows: auto auto auto auto; }
+    .picture { position: relative; inset: auto; padding: 0 1rem 1rem; }
+    .wall header { order: -2; }
+    .wall main { order: -1; width: auto; padding-block: 3rem 1rem; }
+    section { grid-template-columns: minmax(0, 1fr); }
+    section > table, section > dl, section > div { grid-column: 1; grid-row: auto; margin-top: 1rem; }
+    .wide { display: none; }
+    dl div { grid-template-columns: 7rem 1fr; }
+  }
+  @media (max-width: 28rem) {
+    table { font-size: 1rem; }
+    th, td { padding-right: 0.6rem; }
+    nav { gap: 1rem; }
+  }
+</style>

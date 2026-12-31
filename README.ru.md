@@ -46,6 +46,14 @@ blood build orbita.main --release -o orbita    # в Windows: orbita.exe
 
 Документация в папке [`docs/`](docs/src/content/guide) сама собрана на Orbita. Чтобы читать её в браузере, запустите `./orbita dev docs`.
 
+## Сайты на Orbita
+
+| [![Список велопоездок с профилями высот](docs/public/shots/blog.png)](https://proxima812.github.io/orbita/examples/blog/) | [![Синяя стена скалодрома с цветными зацепками](docs/public/shots/gym.png)](https://proxima812.github.io/orbita/examples/gym/) | [![Таблица Менделеева в четырёх цветах](docs/public/shots/elements.png)](https://proxima812.github.io/orbita/examples/elements/) |
+| --- | --- | --- |
+| [Блог о велопоездках](examples/blog): Markdown, теги, страницы со старыми записями, RSS | [Скалодром](examples/gym): одна страница из YAML и JSON, два острова | [Таблица Менделеева](examples/elements): 118 страниц из одного файла JSON, с поиском |
+
+Каждый пример можно скопировать и переделать под себя: `./orbita dev examples/gym`.
+
 ## Что умеет
 
 - **Компоненты** с параметрами, именованными слотами, динамическими тегами, рекурсией и изолированными стилями
@@ -68,7 +76,7 @@ blood build orbita.main --release -o orbita    # в Windows: orbita.exe
 | Файл | Что делает |
 | --- | --- |
 | `engine/lexer.blood`, `parser.blood`, `markup.blood` | Превращают компонент в единое дерево скрипта и разметки |
-| `engine/interp.blood`, `builtins.blood`, `dates.blood` | Выполняют скрипт: значения, функции, строки, списки, даты |
+| `engine/interp.blood`, `builtins.blood`, `dates.blood`, `format.blood`, `regex.blood`, `url.blood` | Выполняют скрипт: значения, функции, строки, списки, даты, `Intl`, регулярные выражения, адреса |
 | `engine/render.blood`, `css.blood` | Пишут HTML, заполняют слоты, изолируют стили, расставляют острова |
 | `engine/content.blood`, `markdown.blood` | Коллекции, метаданные, Markdown и подсветка кода |
 | `engine/load.blood` | Находит и связывает импорты |
@@ -83,7 +91,9 @@ blood test --engine vm       # тесты без файлов, работают 
 blood lint
 ```
 
-Тесты в `tests/` собирают в памяти маленькие сайты целиком и сравнивают результат. Они запускаются при каждом пуше в `main`, и если всё прошло, папка `docs/` публикуется на сайте документации.
+Тесты в `tests/` собирают в памяти маленькие сайты целиком и сравнивают результат. Ещё 834 выражения сверяются с ответами Node.js: добавьте своё в `tests/conformance/cases.mjs` и запустите `node tests/conformance/generate.mjs`.
+
+При каждом пуше в `main` запускаются все тесты, собираются `docs/` и `examples/`, проверяются все ссылки в них, и результат публикуется.
 
 ## Лицензия
 

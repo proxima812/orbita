@@ -46,6 +46,14 @@ blood build orbita.main --release -o orbita    # orbita.exe on Windows
 
 The documentation in [`docs/`](docs/src/content/guide) is itself an Orbita site. Run `./orbita dev docs` to read it in the browser.
 
+## Sites built with it
+
+| [![Dark page with a list of bicycle rides and their elevation profiles](docs/public/shots/blog.png)](https://proxima812.github.io/orbita/examples/blog/) | [![Blue climbing wall with coloured holds](docs/public/shots/gym.png)](https://proxima812.github.io/orbita/examples/gym/) | [![Periodic table in four colours](docs/public/shots/elements.png)](https://proxima812.github.io/orbita/examples/elements/) |
+| --- | --- | --- |
+| [A cycling blog](examples/blog) in Russian: Markdown, tags, pages of older rides, RSS | [A climbing gym](examples/gym): one page from YAML and JSON, with two islands | [The periodic table](examples/elements): 118 pages from one JSON file, with search |
+
+Each one is a folder you can copy and change: `./orbita dev examples/gym`.
+
 ## What it can do
 
 - **Components** with props, named slots, dynamic tags, recursion and scoped styles
@@ -68,7 +76,7 @@ Component scripts run in a small interpreter for a subset of JavaScript that als
 | File | What it does |
 | --- | --- |
 | `engine/lexer.blood`, `parser.blood`, `markup.blood` | Turn a component into one tree of script and markup |
-| `engine/interp.blood`, `builtins.blood`, `dates.blood` | Run the script: values, functions, text, lists, dates |
+| `engine/interp.blood`, `builtins.blood`, `dates.blood`, `format.blood`, `regex.blood`, `url.blood` | Run the script: values, functions, text, lists, dates, `Intl`, regular expressions, addresses |
 | `engine/render.blood`, `css.blood` | Write HTML, fill slots, scope styles, place islands |
 | `engine/content.blood`, `markdown.blood` | Collections, frontmatter, Markdown and code colours |
 | `engine/load.blood` | Find and link imports |
@@ -83,7 +91,9 @@ blood test --engine vm       # the tests that need no files, works without clang
 blood lint
 ```
 
-Tests in `tests/` build whole small sites in memory and compare the output. Every push to `main` runs them and, if they pass, publishes `docs/` to the documentation site.
+Tests in `tests/` build whole small sites in memory and compare the output. Another 834 expressions are compared with what Node.js answers: add one to `tests/conformance/cases.mjs` and run `node tests/conformance/generate.mjs`.
+
+Every push to `main` runs the tests, builds `docs/` and `examples/`, checks every link in them, and publishes the result.
 
 ## Licence
 

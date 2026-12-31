@@ -1,0 +1,11 @@
+---
+import Page from "../layouts/Page.astro";
+import { link } from "../lib/elements";
+---
+<Page title="Not discovered yet" description="This page does not exist.">
+  <main><h1>Not discovered yet</h1><p>There is no element here. <a href={link("/")}>The 118 that are known</a> are on the front page.</p></main>
+</Page>
+<style>
+  main { padding: 20vh 1.5rem; max-width: 40rem; margin: auto; }
+  h1 { font-size: clamp(3rem, 10vw, 5.5rem); }
+</style>

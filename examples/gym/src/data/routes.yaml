@@ -1,0 +1,7 @@
+# One entry a route: where it starts and ends on the wall (0 to 100, from left to right).
+- { name: Porridge, colour: white, grade: 1, holds: 11, from: 7, to: 10, setter: Ines, set: 2026-12-08 }
+- { name: Ladder to the moon, colour: green, grade: 2, holds: 10, from: 23, to: 27, setter: Ines, set: 2026-12-08 }
+- { name: Left shoe, colour: yellow, grade: 3, holds: 9, from: 39, to: 59, setter: Tomas, set: 2026-12-15 }
+- { name: Wet paint, colour: orange, grade: 4, holds: 8, from: 58, to: 43, setter: Tomas, set: 2026-12-15 }
+- { name: The accountant, colour: pink, grade: 5, holds: 7, from: 77, to: 93, setter: Yuki, set: 2026-12-22 }
+- { name: Bad idea, colour: black, grade: 7, holds: 6, from: 94, to: 75, setter: Yuki, set: 2026-12-22 }

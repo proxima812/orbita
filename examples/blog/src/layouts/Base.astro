@@ -1,0 +1,80 @@
+---
+import { about, link, title as site } from "../lib/site";
+
+interface Props { title?: string; description?: string; frontmatter?: { title: string } }
+const { frontmatter } = Astro.props;
+const { title = frontmatter?.title, description = about } = Astro.props;
+const here = Astro.url.pathname;
+const nav = [["/", "Поездки"], ["/tags/", "Метки"], ["/about/", "О блоге"]];
+---
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title ? `${title} | ${site}` : site}</title>
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href={Astro.url.href} />
+    <link rel="alternate" type="application/rss+xml" title={site} href={link("/rss.xml")} />
+    <link rel="icon" href={link("/favicon.svg")} type="image/svg+xml" />
+  </head>
+  <body>
+    <a class="skip" href="#main">К содержанию</a>
+    <header>
+      <a class="name" href={link("/")}>{site}</a>
+      <nav aria-label="Разделы">
+        {nav.map(([to, text]) => <a href={link(to)} aria-current={here === link(to) ? "page" : undefined}>{text}</a>)}
+      </nav>
+    </header>
+    <main id="main">
+      {frontmatter ? <article class="prose"><h1>{title}</h1><slot /></article> : <slot />}
+    </main>
+    <footer>
+      <p>Это пример сайта на <a href="https://github.com/proxima812/orbita">Orbita</a>. Места и маршруты вымышлены.</p>
+      <p><a href={link("/rss.xml")}>RSS</a></p>
+    </footer>
+  </body>
+</html>
+
+<style is:global>
+  :root {
+    --road: #f1f3f4;
+    --ink: #1c2126;
+    --soft: #56616c;
+    --line: #cdd4da;
+    --sign: #0a4c9b;
+    --sign-ink: #ffffff;
+    --link: #0a4c9b;
+    --sign-face: "DIN Alternate", Bahnschrift, "Roboto Condensed", "Arial Narrow", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --road: #1b1f23; --ink: #e8ebee; --soft: #a2adb8; --line: #3a4249; --sign: #1f63b8; --link: #8fbdf2; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--road); color: var(--ink); font: 1.0625rem/1.65 "Segoe UI", system-ui, sans-serif; }
+  a { color: var(--link); text-underline-offset: 0.18em; }
+  a:hover { text-decoration-thickness: 2px; }
+  :focus-visible { outline: 3px solid var(--link); outline-offset: 3px; border-radius: 3px; }
+  h1, h2, h3 { font-family: var(--sign-face); font-weight: 700; line-height: 1.1; text-wrap: balance; }
+  h1 { font-size: clamp(2.25rem, 6vw, 3.5rem); margin: 0 0 1rem; }
+  .prose { max-width: 42rem; }
+  .prose h2 { font-size: 1.625rem; margin: 2.5rem 0 0.5rem; }
+  .prose table { border-collapse: collapse; width: 100%; margin: 1.5rem 0; }
+  .prose th, .prose td { text-align: left; padding: 0.5rem 1rem 0.5rem 0; border-bottom: 1px solid var(--line); }
+  .prose blockquote { margin: 1.5rem 0; padding: 0.75rem 1.25rem; background: var(--sign); color: var(--sign-ink); border-radius: 6px; }
+  .prose blockquote p { margin: 0; }
+</style>
+
+<style>
+  .skip { position: absolute; left: -99rem; }
+  .skip:focus { left: 1rem; top: 1rem; background: var(--road); padding: 0.5rem 1rem; z-index: 1; }
+  header, main, footer { max-width: 64rem; margin: 0 auto; padding: 0 1.25rem; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 2rem; padding-block: 1.5rem 3.5rem; }
+  .name { font: 700 1.5rem/1 var(--sign-face); background: var(--sign); color: var(--sign-ink); text-decoration: none; padding: 0.5rem 0.75rem 0.45rem; border-radius: 5px; box-shadow: inset 0 0 0 2px var(--sign), inset 0 0 0 3.5px var(--sign-ink); }
+  nav { display: flex; gap: 1.5rem; }
+  nav a { color: inherit; text-decoration: none; padding-block: 0.25rem; }
+  nav a:hover, nav a[aria-current] { box-shadow: 0 2px 0 var(--link); }
+  footer { max-width: 61.5rem; width: calc(100% - 2.5rem); padding-inline: 0; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 2rem; margin-top: 5rem; padding-block: 1.25rem 2rem; border-top: 1px solid var(--line); color: var(--soft); font-size: 0.9375rem; }
+  main { min-height: 50vh; }
+</style>

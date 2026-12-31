@@ -1,0 +1,26 @@
+---
+import { shells } from "../lib/elements";
+
+const { element } = Astro.props;
+const counts = shells(element);
+const rings = counts.map((count, i) => {
+  const r = 34 + i * 23;
+  const dots = Array.from({ length: count }, (_, k) => {
+    const a = (k / count) * 2 * Math.PI - Math.PI / 2;
+    return `M${(Math.cos(a) * r).toFixed(1)} ${(Math.sin(a) * r).toFixed(1)}h.01`;
+  });
+  return { r, dots: dots.join("") };
+});
+const size = 34 + counts.length * 23;
+---
+<svg viewBox={`${-size} ${-size} ${size * 2} ${size * 2}`} role="img" aria-label={`Electrons by shell: ${counts.join(", ")}`} style={{ maxWidth: `${size * 2 / 13}rem` }}>
+  {rings.map(({ r, dots }) => <><circle r={r} /><path d={dots} /></>)}
+  <text dy=".35em">{element.symbol}</text>
+</svg>
+
+<style>
+  svg { width: 100%; display: block; overflow: visible; }
+  circle { fill: none; stroke: currentColor; stroke-width: 1; opacity: 0.45; }
+  path { stroke: currentColor; stroke-width: 9; stroke-linecap: round; }
+  text { font-size: 26px; text-anchor: middle; fill: currentColor; }
+</style>

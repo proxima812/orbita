@@ -1,0 +1,73 @@
+---
+import Page from "../layouts/Page.astro";
+import { elements, link, pageOf, place } from "../lib/elements";
+
+const cells = elements.map((e) => ({ ...e, ...place(e) }));
+// The eighth row of the grid is the gap above the f block.
+const area = ({ row, column }) => `${row > 7 ? row + 1 : row} / ${column}`;
+const years = elements.map((e) => e.year).filter((y) => y !== null);
+const [first, last] = [Math.min(...years), Math.max(...years)];
+const blocks = { s: "Soft, eager metals", p: "Everything from air to lead", d: "The metals we build with", f: "Rare earths and nuclear fuel" };
+---
+<Page title="The elements" description="All 118 elements, a page each, and the year when each was found.">
+  <main client:load client:module={link("/islands/table.js")}>
+    <div class="intro">
+      <h1>The elements</h1>
+      <div class="controls" hidden>
+        <label>Find <input type="search" placeholder="Gold, Au or 79" autocomplete="off" spellcheck="false" /></label>
+        <label><output>All {elements.length} are known today</output><input type="range" min={first - 1} max={last} value={last} aria-label="Year" /></label>
+      </div>
+    </div>
+    <div class="scroll">
+      <nav aria-label="Periodic table">
+        {cells.map((c) => (
+          <a href={pageOf(c)} class={c.block} style={{ gridArea: area(c) }} data-year={c.year ?? 0} data-find={`${c.number} ${c.symbol} ${c.name}`.toLowerCase()}>
+            <small>{c.number}</small><b>{c.symbol}</b><span>{c.name}</span>
+          </a>
+        ))}
+      </nav>
+    </div>
+    <ul>
+      {Object.entries(blocks).map(([block, text]) => <li class={block}><i>{block}</i> {text}</li>)}
+    </ul>
+    <footer>
+      The numbers come from <a href="https://pubchem.ncbi.nlm.nih.gov/periodic-table/">PubChem</a>, except the years of aluminum and calcium, which count from the first pure metal. The same data <a href={link("/elements.json")}>as JSON</a>. Built with <a href="https://github.com/proxima812/orbita">Orbita</a>.
+    </footer>
+  </main>
+</Page>
+
+<style>
+  main { padding: clamp(1rem, 2.2vw, 2rem); max-width: 112rem; margin: auto; position: relative; }
+  nav { display: grid; grid-template-columns: repeat(18, minmax(0, 1fr)); grid-template-rows: repeat(7, auto) 1rem; gap: 3px; }
+  nav a { position: relative; aspect-ratio: 1 / 1.06; background: var(--block); color: #16171a; padding: 0.3rem 0.4rem; text-decoration: none; display: flex; flex-direction: column; min-width: 0; overflow: hidden; container-type: inline-size; }
+  nav a:hover { background: var(--ink); color: var(--paper); }
+  small { font-size: max(0.6875rem, 17cqw); line-height: 1; }
+  b { font-weight: 400; font-size: 46cqw; line-height: 1.05; margin-top: auto; }
+  nav span { font-size: max(0.5625rem, 15cqw); line-height: 1.15; white-space: nowrap; }
+  @container (max-width: 3.8rem) {
+    nav span { position: absolute; clip-path: inset(50%); }
+    b { font-size: 58cqw; }
+    small { font-size: 0.75rem; }
+  }
+  nav a.unknown { background: none; box-shadow: inset 0 0 0 1px var(--line); color: transparent; }
+  nav a.unknown:focus-visible, nav a.unknown:hover { color: var(--soft); }
+  nav a.other { opacity: 0.16; }
+  .intro { position: absolute; z-index: 1; left: 13.5%; right: 35.5%; top: clamp(1rem, 2.2vw, 2rem); }
+  h1 { font-size: clamp(2.5rem, 5.6vw, 5.5rem); letter-spacing: -0.02em; }
+  .controls { display: grid; grid-template-columns: 1fr 1.4fr; gap: 1rem 2rem; margin-top: clamp(0.5rem, 1.4vw, 1.5rem); align-items: end; }
+  .controls[hidden] { display: none; }
+  label { display: grid; gap: 0.35rem; font-size: 1rem; }
+  input { font: inherit; width: 100%; margin: 0; height: 2.25rem; accent-color: var(--ink); }
+  input[type="search"] { color: inherit; background: none; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; padding: 0; }
+  input[type="search"]:focus-visible { outline: none; border-bottom-width: 4px; }
+  ::placeholder { color: var(--soft); opacity: 1; }
+  ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; margin: 1.5rem 0 0; padding: 0; }
+  li i { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; background: var(--block); color: #16171a; margin-right: 0.35rem; }
+  footer { margin-top: 1.5rem; color: var(--soft); font-size: 1rem; max-width: 46rem; }
+  @media (max-width: 62rem) {
+    .intro { position: static; margin-bottom: 1.5rem; }
+    .scroll { overflow-x: auto; margin-inline: clamp(-2rem, -2.2vw, -1rem); padding: 3px clamp(1rem, 2.2vw, 2rem); }
+    nav { min-width: 54rem; }
+  }
+  @media (max-width: 34rem) { .controls { grid-template-columns: 1fr; } }
+</style>

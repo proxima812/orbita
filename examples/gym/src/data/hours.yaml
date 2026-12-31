@@ -1,0 +1,7 @@
+- { day: Monday, open: 14, close: 23, class: Quiet hour for beginners, at: 14 }
+- { day: Tuesday, open: 16, close: 23, class: First go on the new routes, at: 18 }
+- { day: Wednesday, open: 10, close: 23, class: Falling properly, at: 19 }
+- { day: Thursday, open: 10, close: 23, class: Overhangs, at: 19 }
+- { day: Friday, open: 10, close: 22 }
+- { day: Saturday, open: 9, close: 20, class: Kids from six, at: 10 }
+- { day: Sunday, open: 9, close: 20, class: Kids from six, at: 10 }

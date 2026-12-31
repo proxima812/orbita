@@ -1,0 +1,11 @@
+---
+import Page from "../layouts/Page.astro";
+import { link } from "../lib/wall";
+---
+<Page title="Fell off | Overhang" description="This page does not exist.">
+  <main><h1>You fell off</h1><p>There is no page here. <a href={link("/")}>Walk back to the wall</a>.</p></main>
+</Page>
+<style>
+  main { padding: 20vh 1.5rem; max-width: 40rem; margin: auto; }
+  h1 { font-size: clamp(3rem, 12vw, 6rem); }
+</style>

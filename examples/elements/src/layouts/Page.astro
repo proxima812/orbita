@@ -1,0 +1,33 @@
+---
+import { link } from "../lib/elements";
+const { title, description, block } = Astro.props;
+---
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={Astro.url.href} />
+    <link rel="icon" href={link("/favicon.svg")} type="image/svg+xml" />
+  </head>
+  <body class={block}>
+    <slot />
+  </body>
+</html>
+
+<style is:global>
+  :root { --paper: #fff; --ink: #16171a; --soft: #5d6068; --line: #d5d7dc; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --paper: #16171a; --ink: #f3f3f1; --soft: #a3a6ae; --line: #3c3e45; } }
+  .s { --block: #ff8f78; }
+  .p { --block: #7fc6f2; }
+  .d { --block: #f5d04c; }
+  .f { --block: #a9dd8f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 1.125rem/1.5 Cambria, Charter, "Noto Serif", Georgia, serif; font-variant-numeric: lining-nums; }
+  h1, h2 { font-weight: 400; line-height: 1.05; margin: 0; text-wrap: balance; }
+  a { color: inherit; text-underline-offset: 0.2em; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+</style>

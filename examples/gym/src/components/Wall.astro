@@ -1,0 +1,29 @@
+---
+import { holds, idOf } from "../lib/wall";
+
+const { routes } = Astro.props;
+const [width, height] = [860, 720];
+---
+<svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+  {routes.map((route) => (
+    <g class={route.colour} data-route={idOf(route)}>
+      {holds(route, width, height).map((h, i, all) => (
+        <g transform={`translate(${h.x.toFixed(1)} ${h.y.toFixed(1)})`}>
+          <path d={h.path} />
+          <circle r="3.5" />
+          {i === all.length - 1 && <path class="top" d="M-26 -34h52" />}
+        </g>
+      ))}
+    </g>
+  ))}
+</svg>
+
+<style>
+  svg { display: block; width: 100%; height: 100%; }
+  g { fill: var(--hold); transition: opacity 0.2s; }
+  circle { fill: rgb(0 0 0 / 0.35); }
+  .black circle { fill: rgb(255 255 255 / 0.4); }
+  .top { stroke: var(--hold); stroke-width: 7; stroke-linecap: round; }
+  :global([data-shown]) g[data-route]:not([data-on]) { opacity: 0.16; }
+  @media (prefers-reduced-motion: reduce) { g { transition: none; } }
+</style>

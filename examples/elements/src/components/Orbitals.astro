@@ -1,0 +1,39 @@
+---
+// Every orbital an electron can sit in, a row a shell. An arrow is an electron.
+import { electrons, letters, room } from "../lib/elements";
+
+const filled = electrons(Astro.props.element);
+const last = Math.max(...filled.map((s) => s.shell));
+const rows = Array.from({ length: last }, (_, i) => i + 1).map((shell) =>
+  letters.slice(0, shell).map((letter) => {
+    const count = filled.find((s) => s.shell === shell && s.letter === letter)?.electrons ?? 0;
+    const boxes = room[letter] / 2;
+    // Electrons take a box each before any two of them share one.
+    return { name: shell + letter, count, boxes: Array.from({ length: boxes }, (_, i) => [i < count, i < count - boxes]) };
+  }).filter((s) => s.count > 0)
+);
+---
+<ol aria-label="Electrons in each shell">
+  {rows.map((row) => (
+    <li>
+      {row.map((s) => (
+        <span class="subshell">
+          <span class="name">{s.name}<sup>{s.count}</sup></span>
+          <span class="boxes" aria-hidden="true">
+            {s.boxes.map(([up, down]) => <svg viewBox="0 0 20 24">{up && <path d="M7 20V5M3.500 9 7 4.500 10.500 9" />}{down && <path d="M13 4v15M9.500 15l3.500 4.500 3.500-4.500" />}</svg>)}
+          </span>
+        </span>
+      ))}
+    </li>
+  ))}
+</ol>
+
+<style>
+  ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+  li { display: flex; flex-wrap: wrap; gap: 0.6rem 1.25rem; }
+  .subshell { display: grid; gap: 0.15rem; }
+  .name { font-size: 1rem; line-height: 1.2; }
+  sup { line-height: 0; }
+  .boxes { display: flex; }
+  svg { width: 1.45rem; border: 1.5px solid currentColor; margin-right: -1.5px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+</style>
