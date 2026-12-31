@@ -1,0 +1,78 @@
+# Tests every change, and publishes docs/ to GitHub Pages when it lands on main.
+name: Site
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Let a deployment that has started finish; only the newest waiting one matters.
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BLOOD_VERSION: 0.0.28
+  BLOOD_SHA256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore Blood
+        id: blood
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/blood
+          key: blood-${{ runner.os }}-${{ env.BLOOD_SHA256 }}
+
+      - name: Download Blood
+        if: steps.blood.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tar.gz" \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum --check
+          mkdir -p ~/blood
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C ~/blood
+
+      - name: Check and test
+        run: |
+          echo "$HOME/blood" >> "$GITHUB_PATH"
+          export PATH="$HOME/blood:$PATH"
+          blood --version
+          blood check
+          blood test
+
+      - name: Build the documentation
+        run: |
+          blood build orbita.main --release -o orbita
+          ./orbita build docs
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: docs/dist
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

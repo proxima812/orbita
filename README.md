@@ -83,7 +83,7 @@ blood test --engine vm       # the tests that need no files, works without clang
 blood lint
 ```
 
-Tests in `tests/` build whole small sites in memory and compare the output.
+Tests in `tests/` build whole small sites in memory and compare the output. Every push to `main` runs them and, if they pass, publishes `docs/` to the documentation site.
 
 ## Licence
 
