@@ -1,0 +1,5 @@
+dist/
+dist.tmp/
+*.exe
+/orbita
+.blood/

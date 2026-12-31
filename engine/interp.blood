@@ -1,0 +1,803 @@
+/// The evaluator: walks the tree directly, one function per kind of construct.
+namespace orbita
+
+const MAX_CALLS: u64 = 220
+
+/// How a statement ended.
+@derive(Copy)
+pub enum Flow { Next, Return(Value), Break, Continue }
+
+// Scopes
+
+pub fn Vm.push_scope(mut vm: Vm, parent: u32) -> u32 {
+    let id = vm.scopes.len().to_u32()
+    vm.scopes.push(Scope { parent, vars: [] })
+    id
+}
+
+/// Drops `scope`, and any left above it, when no closure has been made since `mark`.
+fn Vm.pop_scope(mut vm: Vm, scope: u32, mark: u64) {
+    if vm.closures == mark && scope.to_u64() < vm.scopes.len() { vm.scopes.truncate(scope.to_u64()) }
+}
+
+pub fn Vm.declare(mut vm: Vm, scope: u32, name: u32, val: Value, mutable: bool) {
+    let s = scope.to_u64()
+    for i in 0..vm.scopes[s].vars.len() {
+        if vm.scopes[s].vars[i].name == name {
+            vm.scopes[s].vars[i] = Var { name, val, mutable }
+            return
+        }
+    }
+    vm.scopes[s].vars.push(Var { name, val, mutable })
+}
+
+pub fn Vm.lookup(vm: Vm, scope: u32, name: u32) -> Option<Value> {
+    let s = scope
+    while s != NO_SCOPE {
+        let sc = vm.scopes[s.to_u64()]
+        for v in sc.vars {
+            if v.name == name { return .Some(v.val) }
+        }
+        s = sc.parent
+    }
+    .None
+}
+
+fn Vm.assign_name(mut vm: Vm, scope: u32, name: u32, val: Value, pos: u32) fails { Fault } {
+    let s = scope
+    while s != NO_SCOPE {
+        let at = s.to_u64()
+        for i in 0..vm.scopes[at].vars.len() {
+            let v = vm.scopes[at].vars[i]
+            if v.name != name { continue }
+            if !v.mutable { fail fault("`${vm.a.text(name)}` is a constant and cannot be reassigned", pos) }
+            vm.scopes[at].vars[i].val = val
+            return
+        }
+        s = vm.scopes[at].parent
+    }
+    fail fault("`${vm.a.text(name)}` is not defined", pos)
+}
+
+// Statements
+
+/// Function declarations are callable before the line that declares them.
+fn Vm.hoist(mut vm: Vm, body: Ids, scope: u32) {
+    for i in 0..body.n {
+        if vm.a.node(vm.a.item(body, i)) is .FuncDecl(name, f) {
+            if vm.a.node(f) is .Func(def) {
+                let v = vm.closure(def, scope)
+                vm.declare(scope, name, v, true)
+            }
+        }
+    }
+}
+
+pub fn Vm.run_all(mut vm: Vm, body: Ids, scope: u32) -> Flow fails { Fault } {
+    vm.hoist(body, scope)
+    for i in 0..body.n {
+        let f = vm.exec(vm.a.item(body, i), scope)?
+        if f is .Next { continue }
+        return f
+    }
+    .Next
+}
+
+fn Vm.exec(mut vm: Vm, id: u32, scope: u32) -> Flow fails { Fault } {
+    let pos = vm.a.pos[id.to_u64()]
+    match vm.a.node(id) {
+        .Nop | .FuncDecl(_, _) => .Next
+        .Let(target, init, mutable) => {
+            let v: Value = .Undefined
+            if init != 0 { v = vm.eval(init, scope)? }
+            vm.bind(target, v, scope, .Some(mutable))?
+            .Next
+        }
+        .Decls(ids) => {
+            for i in 0..ids.n { let _ = vm.exec(vm.a.item(ids, i), scope)? }
+            .Next
+        }
+        .Return(e) => {
+            let v: Value = .Undefined
+            if e != 0 { v = vm.eval(e, scope)? }
+            .Return(v)
+        }
+        .If(cond, yes, no) => {
+            let t = vm.eval(cond, scope)?
+            if truthy(vm, t) { vm.exec(yes, scope)? } else if no != 0 { vm.exec(no, scope)? } else { .Next }
+        }
+        .Block(ids) => {
+            let mark = vm.closures
+            let inner = vm.push_scope(scope)
+            let f = vm.run_all(ids, inner)?
+            vm.pop_scope(inner, mark)
+            f
+        }
+        .While(cond, body) => {
+            while true {
+                let t = vm.eval(cond, scope)?
+                if !truthy(vm, t) { break }
+                let f = vm.exec(body, scope)?
+                if f is .Break { break }
+                if f is .Return(_) { return f }
+            }
+            .Next
+        }
+        .DoWhile(body, cond) => {
+            while true {
+                let f = vm.exec(body, scope)?
+                if f is .Break { break }
+                if f is .Return(_) { return f }
+                let t = vm.eval(cond, scope)?
+                if !truthy(vm, t) { break }
+            }
+            .Next
+        }
+        .For(head, body) => vm.exec_for(head, body, scope)?
+        .ForOf(bind, iter, body) => {
+            let v = vm.eval(iter, scope)?
+            let items = vm.iterate(v, pos)?
+            vm.exec_each(bind, move items, body, scope)?
+        }
+        .ForIn(bind, iter, body) => {
+            let v = vm.eval(iter, scope)?
+            let items = vm.key_values(v)
+            vm.exec_each(bind, move items, body, scope)?
+        }
+        .Break => .Break
+        .Continue => .Continue
+        .Throw(e) => {
+            let val = vm.eval(e, scope)?
+            let msg = vm.text_of(val)
+            if vm.kind(val) is .Some(.Error) { msg = std.text.strip_prefix(msg, "Error: ") ?? msg.clone() }
+            fail Fault { msg, pos, val }
+        }
+        .Try(body, bind, handler, last) => vm.exec_try(body, bind, handler, last, scope)?
+        .Switch(on, cases) => vm.exec_switch(on, cases, scope)?
+        .ExportDefault(e) => {
+            let v = vm.eval(e, scope)?
+            let name = vm.a.intern("*default*")
+            vm.declare(scope, name, v, false)
+            .Next
+        }
+        _ => {
+            let _ = vm.eval(id, scope)?
+            .Next
+        }
+    }
+}
+
+fn Vm.exec_for(mut vm: Vm, head: Ids, body: u32, scope: u32) -> Flow fails { Fault } {
+    let mark = vm.closures
+    let s = vm.push_scope(scope)
+    let init = vm.a.item(head, 0)
+    let cond = vm.a.item(head, 1)
+    let step = vm.a.item(head, 2)
+    if init != 0 { let _ = vm.exec(init, s)? }
+    while true {
+        if cond != 0 {
+            let t = vm.eval(cond, s)?
+            if !truthy(vm, t) { break }
+        }
+        let before = vm.closures
+        let f = vm.exec(body, s)?
+        if f is .Break { break }
+        if f is .Return(_) { return f }
+        // A closure keeps the variables of its own turn, so the next turn gets a copy.
+        if vm.closures != before {
+            let vars = vm.scopes[s.to_u64()].vars.clone()
+            s = vm.push_scope(scope)
+            vm.scopes[s.to_u64()].vars = move vars
+        }
+        if step != 0 { let _ = vm.eval(step, s)? }
+    }
+    vm.pop_scope(s, mark)
+    .Next
+}
+
+fn Vm.exec_each(mut vm: Vm, bind: u32, move items: Vec<Value>, body: u32, scope: u32) -> Flow fails { Fault } {
+    for v in items {
+        let mark = vm.closures
+        let s = vm.push_scope(scope)
+        if vm.a.node(bind) is .Let(target, _, mutable) { vm.bind(target, v, s, .Some(mutable))? }
+        let f = vm.exec(body, s)?
+        vm.pop_scope(s, mark)
+        if f is .Break { break }
+        if f is .Return(_) { return f }
+    }
+    .Next
+}
+
+fn Vm.exec_try(mut vm: Vm, body: u32, bind: u32, handler: u32, last: u32, scope: u32) -> Flow fails { Fault } {
+    let depth = vm.depth
+    let result: Result<Flow, Fault> = try { vm.exec(body, scope)? }
+    if handler != 0 {
+        if result is .Err(e) {
+            vm.depth = depth
+            vm.short = false
+            let v = e.val
+            if v is .Undefined {
+                let msg = vm.str(e.msg.clone())
+                v = vm.new_error(msg)
+            }
+            let s = vm.push_scope(scope)
+            if bind != 0 { vm.bind(bind, v, s, .Some(true))? }
+            result = try { vm.exec(handler, s)? }
+        }
+    }
+    if last != 0 {
+        let f = vm.exec(last, scope)?
+        if !(f is .Next) { return f }
+    }
+    match move result {
+        .Ok(f) => f
+        .Err(e) => fail e
+    }
+}
+
+fn Vm.exec_switch(mut vm: Vm, on: u32, cases: Ids, scope: u32) -> Flow fails { Fault } {
+    let v = vm.eval(on, scope)?
+    let start: Option<u32> = .None
+    for i in 0..cases.n {
+        let .Case(cond, _) = vm.a.node(vm.a.item(cases, i)) else { continue }
+        if cond == 0 { continue }
+        let t = vm.eval(cond, scope)?
+        if vm.strict_eq(v, t) {
+            start = .Some(i)
+            break
+        }
+    }
+    if start is .None {
+        for i in 0..cases.n {
+            if vm.a.node(vm.a.item(cases, i)) is .Case(0, _) { start = .Some(i) }
+        }
+    }
+    let .Some(first) = start else { return .Next }
+    let s = vm.push_scope(scope)
+    for i in first..cases.n {
+        let .Case(_, body) = vm.a.node(vm.a.item(cases, i)) else { continue }
+        let f = vm.run_all(body, s)?
+        if f is .Break { return .Next }
+        if !(f is .Next) { return f }
+    }
+    .Next
+}
+
+// Patterns
+
+/// Binds `v` to a pattern: new variables when `declare` says whether they are mutable, existing
+/// ones otherwise.
+fn Vm.bind(mut vm: Vm, target: u32, v: Value, scope: u32, declare: Option<bool>) fails { Fault } {
+    let pos = vm.a.pos[target.to_u64()]
+    match vm.a.node(target) {
+        .Nop => {}
+        .Ident(name) => {
+            if declare is .Some(mutable) { vm.declare(scope, name, v, mutable) } else { vm.assign_name(scope, name, v, pos)? }
+        }
+        .Member(obj, name, _) => {
+            let o = vm.eval(obj, scope)?
+            vm.set_member(o, name, v, pos)?
+        }
+        .Index(obj, index, _) => {
+            let o = vm.eval(obj, scope)?
+            let i = vm.eval(index, scope)?
+            vm.set_index(o, i, v, pos)?
+        }
+        .PatDefault(inner, value) => {
+            let x = v
+            if v is .Undefined { x = vm.eval(value, scope)? }
+            vm.bind(inner, x, scope, declare)?
+        }
+        .PatArray(ids) => {
+            let items = vm.iterate(v, pos)?
+            for i in 0..ids.n {
+                let t = vm.a.item(ids, i)
+                if vm.a.node(t) is .PatRest(rest) {
+                    let tail: Vec<Value> = []
+                    for k in i.to_u64()..items.len() { tail.push(items[k]) }
+                    let arr = vm.array(move tail)
+                    vm.bind(rest, arr, scope, declare)?
+                } else {
+                    vm.bind(t, items.get_cloned(i.to_u64()) ?? .Undefined, scope, declare)?
+                }
+            }
+        }
+        .PatObject(ids) => {
+            if is_nullish(v) { fail fault("cannot read properties of ${vm.text_of(v)}", pos) }
+            let taken: Vec<u32> = []
+            for i in 0..ids.n {
+                match vm.a.node(vm.a.item(ids, i)) {
+                    .Prop(key, inner, _) => {
+                        let k = vm.eval(key, scope)?
+                        let name = vm.a.intern(vm.text_of(k))
+                        taken.push(name)
+                        let x = vm.get_member(v, name, pos)?
+                        vm.bind(inner, x, scope, declare)?
+                    }
+                    .PatRest(inner) => {
+                        let rest = vm.plain()
+                        if v is .Obj(id) {
+                            let keys = vm.objs[id.to_u64()].keys.clone()
+                            for k in keys {
+                                if !taken.contains(k) { vm.put(rest, k, vm.own(id, k) ?? .Undefined) }
+                            }
+                        }
+                        vm.bind(inner, rest, scope, declare)?
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => fail fault("this cannot be assigned to", pos)
+    }
+}
+
+// Expressions
+
+pub fn Vm.closure(mut vm: Vm, def: u32, scope: u32) -> Value {
+    vm.closures += 1
+    vm.new_obj(.Func(def, scope), [], [])
+}
+
+pub fn Vm.eval(mut vm: Vm, id: u32, scope: u32) -> Value fails { Fault } {
+    vm.steps += 1
+    let pos = vm.a.pos[id.to_u64()]
+    if vm.steps > vm.max_steps { fail fault("this page runs for too long; is there an endless loop?", pos) }
+    match vm.a.node(id) {
+        .Nop | .Undefined => .Undefined
+        .Null => .Null
+        .Num(n) => .Num(n)
+        .Str(s) => .Str(s)
+        .Bool(b) => .Bool(b)
+        .Ident(name) => vm.lookup(scope, name) ?? fail fault("`${vm.a.text(name)}` is not defined", pos)
+        .Func(def) => vm.closure(def, scope)
+        .Template(ids) => {
+            let out = ""
+            for i in 0..ids.n {
+                let v = vm.eval(vm.a.item(ids, i), scope)?
+                out.push(vm.text_of(v))
+            }
+            vm.str(move out)
+        }
+        .Regex(body, flags) => {
+            let b = vm.a.text(body).to_owned()
+            let f = vm.a.text(flags).to_owned()
+            vm.new_regex(b, f, pos)?
+        }
+        .Array(ids) => {
+            let items = vm.eval_list(ids, scope)?
+            vm.array(move items)
+        }
+        .Object(ids) => vm.eval_object(ids, scope)?
+        .Unary(op, e) => vm.eval_unary(op, e, scope)?
+        .Binary(op, l, r) => {
+            let x = vm.eval(l, scope)?
+            let y = vm.eval(r, scope)?
+            vm.binary(op, x, y, pos)?
+        }
+        .Logic(op, l, r) => {
+            let x = vm.eval(l, scope)?
+            if settles(vm, op, x) { x } else { vm.eval(r, scope)? }
+        }
+        .Cond(cond, yes, no) => {
+            let t = vm.eval(cond, scope)?
+            if truthy(vm, t) { vm.eval(yes, scope)? } else { vm.eval(no, scope)? }
+        }
+        .Seq(ids) => {
+            let v: Value = .Undefined
+            for i in 0..ids.n { v = vm.eval(vm.a.item(ids, i), scope)? }
+            v
+        }
+        .Assign(target, e) => {
+            let v = vm.eval(e, scope)?
+            vm.bind(target, v, scope, .None)?
+            v
+        }
+        .AssignOp(op, target, e) => {
+            let old = vm.eval(target, scope)?
+            let y = vm.eval(e, scope)?
+            let v = vm.binary(op, old, y, pos)?
+            vm.bind(target, v, scope, .None)?
+            v
+        }
+        .AssignLogic(op, target, e) => {
+            let old = vm.eval(target, scope)?
+            if settles(vm, op, old) { return old }
+            let v = vm.eval(e, scope)?
+            vm.bind(target, v, scope, .None)?
+            v
+        }
+        .Update(target, by, prefix) => {
+            let old = vm.eval(target, scope)?
+            let n = vm.num_of(old)
+            vm.bind(target, .Num(n + by), scope, .None)?
+            if prefix { .Num(n + by) } else { .Num(n) }
+        }
+        .Member(e, name, optional) => {
+            let o = vm.eval(e, scope)?
+            if vm.skips(o, optional) { return .Undefined }
+            vm.get_member(o, name, pos)?
+        }
+        .Index(e, index, optional) => {
+            let o = vm.eval(e, scope)?
+            if vm.skips(o, optional) { return .Undefined }
+            let i = vm.eval(index, scope)?
+            vm.get_index(o, i, pos)?
+        }
+        .Chain(e) => {
+            let v = vm.eval(e, scope)?
+            vm.short = false
+            v
+        }
+        .Call(callee, args, optional) => vm.eval_call(callee, args, optional, scope, pos)?
+        .New(callee, args) => {
+            let f = vm.eval(callee, scope)?
+            let list = vm.eval_list(args, scope)?
+            let .Native(n) = f else { fail fault("only built-in objects can be created with `new`", pos) }
+            placed(try { vm.construct(n, list)? }, pos)?
+        }
+        .Elem(_, _, _) | .Comp(_, _, _) | .Frag(_) => {
+            let out = std.bytes.Bytes.new()
+            vm.render(id, scope, mut out)?
+            .Html(vm.a.store(out.into_str_lossy()))
+        }
+        .Raw(s) => .Html(s)
+        .Slot(e) => vm.eval(e, scope)?
+        _ => fail fault("this cannot be used as a value", pos)
+    }
+}
+
+/// Gives a failure without a position the one of the code that caused it.
+fn placed(move r: Result<Value, Fault>, pos: u32) -> Value fails { Fault } {
+    match move r {
+        .Ok(v) => v
+        .Err(e) => {
+            if e.pos == 0 { e.pos = pos }
+            fail e
+        }
+    }
+}
+
+/// Whether the left side of a logical operator already decides the result.
+fn settles(vm: Vm, op: LogicOp, x: Value) -> bool {
+    match op {
+        .And => !truthy(vm, x)
+        .Or => truthy(vm, x)
+        .Nullish => !is_nullish(x)
+    }
+}
+
+/// Whether an optional chain stops here (or already stopped further left).
+fn Vm.skips(mut vm: Vm, o: Value, optional: bool) -> bool {
+    if vm.short { return true }
+    if optional && is_nullish(o) {
+        vm.short = true
+        return true
+    }
+    false
+}
+
+pub fn Vm.eval_list(mut vm: Vm, ids: Ids, scope: u32) -> Vec<Value> fails { Fault } {
+    let out: Vec<Value> = []
+    for i in 0..ids.n {
+        let e = vm.a.item(ids, i)
+        if vm.a.node(e) is .Spread(inner) {
+            let v = vm.eval(inner, scope)?
+            let more = vm.iterate(v, vm.a.pos[e.to_u64()])?
+            for x in more { out.push(x) }
+        } else {
+            out.push(vm.eval(e, scope)?)
+        }
+    }
+    out
+}
+
+/// Copies the own properties of `from` onto `to`.
+pub fn Vm.assign_from(mut vm: Vm, to: Value, from: Value) {
+    let .Obj(id) = from else { return }
+    let at = id.to_u64()
+    if vm.objs[at].kind is .Array {
+        let items = vm.objs[at].items.clone()
+        for i in 0..items.len() { vm.put_str(to, num_text(i.to_f64()), items[i]) }
+        return
+    }
+    let keys = vm.objs[at].keys.clone()
+    for k in keys { vm.put(to, k, vm.own(id, k) ?? .Undefined) }
+}
+
+fn Vm.eval_object(mut vm: Vm, ids: Ids, scope: u32) -> Value fails { Fault } {
+    let o = vm.plain()
+    for i in 0..ids.n {
+        match vm.a.node(vm.a.item(ids, i)) {
+            .Prop(key, value, _) => {
+                let k = vm.eval(key, scope)?
+                let name = vm.a.intern(vm.text_of(k))
+                let v = vm.eval(value, scope)?
+                vm.put(o, name, v)
+            }
+            .Spread(e) => {
+                let v = vm.eval(e, scope)?
+                vm.assign_from(o, v)
+            }
+            _ => {}
+        }
+    }
+    o
+}
+
+fn Vm.eval_unary(mut vm: Vm, op: UnaryOp, e: u32, scope: u32) -> Value fails { Fault } {
+    if op == .TypeOf {
+        // `typeof missing` answers rather than fails.
+        if vm.a.node(e) is .Ident(name) {
+            if vm.lookup(scope, name) is .None { return vm.str("undefined") }
+        }
+    }
+    if op == .Delete {
+        if vm.a.node(e) is .Member(obj, name, _) {
+            let o = vm.eval(obj, scope)?
+            vm.remove_key(o, name)
+        } else if vm.a.node(e) is .Index(obj, index, _) {
+            let o = vm.eval(obj, scope)?
+            let i = vm.eval(index, scope)?
+            let name = vm.a.intern(vm.text_of(i))
+            vm.remove_key(o, name)
+        }
+        return .Bool(true)
+    }
+    let v = vm.eval(e, scope)?
+    match op {
+        .Not => .Bool(!truthy(vm, v))
+        .Neg => .Num(-vm.num_of(v))
+        .Plus => .Num(vm.num_of(v))
+        .BitNot => .Num((~to_int32(vm.num_of(v))).to_f64())
+        .TypeOf => vm.str(vm.type_name(v))
+        .Void | .Delete => .Undefined
+    }
+}
+
+fn Vm.remove_key(mut vm: Vm, o: Value, name: u32) {
+    let .Obj(id) = o else { return }
+    let at = id.to_u64()
+    if vm.objs[at].find(name) is .Some(i) {
+        let _ = vm.objs[at].keys.remove(i) ?? 0
+        let _ = vm.objs[at].items.remove(i) ?? Value.Undefined
+    }
+}
+
+fn to_int32(n: f64) -> i32 {
+    if n.is_nan() || n.is_infinite() { return 0 }
+    let m = std.f64.rem_euclid(n.trunc(), 4294967296.0)
+    m.to_u32().to_i32()
+}
+
+/// The remainder with the sign of the left side.
+fn js_mod(x: f64, y: f64) -> f64 {
+    if y == 0.0 || x.is_infinite() || x.is_nan() || y.is_nan() { return std.f64.NAN }
+    if y.is_infinite() { return x }
+    let r = std.f64.rem_euclid(x.abs(), y.abs())
+    if x < 0.0 { -r } else { r }
+}
+
+fn Vm.is_texty(vm: Vm, v: Value) -> bool {
+    match v {
+        .Str(_) | .Html(_) | .Obj(_) | .Native(_) => true
+        _ => false
+    }
+}
+
+pub fn Vm.binary(mut vm: Vm, op: BinOp, x: Value, y: Value, pos: u32) -> Value fails { Fault } {
+    match op {
+        .Add => {
+            if vm.is_texty(x) || vm.is_texty(y) {
+                let s = vm.text_of(x)
+                s.push(vm.text_of(y))
+                return vm.str(move s)
+            }
+            .Num(vm.num_of(x) + vm.num_of(y))
+        }
+        .Sub => .Num(vm.num_of(x) - vm.num_of(y))
+        .Mul => .Num(vm.num_of(x) * vm.num_of(y))
+        .Div => .Num(vm.num_of(x) / vm.num_of(y))
+        .Mod => .Num(js_mod(vm.num_of(x), vm.num_of(y)))
+        .Pow => .Num(vm.num_of(x).pow(vm.num_of(y)))
+        .Eq => .Bool(vm.strict_eq(x, y))
+        .Ne => .Bool(!vm.strict_eq(x, y))
+        .EqLoose => .Bool(vm.loose_eq(x, y))
+        .NeLoose => .Bool(!vm.loose_eq(x, y))
+        .Lt | .Le | .Gt | .Ge => .Bool(vm.ordered(op, x, y))
+        .BitAnd => .Num((to_int32(vm.num_of(x)) & to_int32(vm.num_of(y))).to_f64())
+        .BitOr => .Num((to_int32(vm.num_of(x)) | to_int32(vm.num_of(y))).to_f64())
+        .BitXor => .Num((to_int32(vm.num_of(x)) ^ to_int32(vm.num_of(y))).to_f64())
+        .Shl => .Num((to_int32(vm.num_of(x)).to_u32() << (to_int32(vm.num_of(y)).to_u32() & 31)).to_i32().to_f64())
+        .Shr => .Num((to_int32(vm.num_of(x)) >> (to_int32(vm.num_of(y)) & 31)).to_f64())
+        .In => {
+            let .Obj(id) = y else { fail fault("the right side of `in` must be an object", pos) }
+            let name = vm.a.intern(vm.text_of(x))
+            if vm.objs[id.to_u64()].kind is .Array {
+                let n = vm.num_of(x)
+                return .Bool(n >= 0.0 && n < vm.objs[id.to_u64()].items.len().to_f64())
+            }
+            .Bool(vm.own(id, name) is .Some(_))
+        }
+        .InstanceOf => {
+            let r = match (vm.kind(x), y) {
+                (.Some(.Date(_)), .Native(.DateNs)) => true
+                (.Some(.Array), .Native(.ArrayNs)) => true
+                (.Some(.MapObj), .Native(.MapNs)) => true
+                (.Some(.SetObj), .Native(.SetNs)) => true
+                (.Some(.Error), .Native(.ErrorNs)) => true
+                (.Some(_), .Native(.ObjectNs)) => true
+                _ => false
+            }
+            .Bool(r)
+        }
+    }
+}
+
+fn Vm.ordered(vm: Vm, op: BinOp, x: Value, y: Value) -> bool {
+    if (x is .Str(p)) && (y is .Str(q)) {
+        let c = std.text.cmp(vm.a.text(p), vm.a.text(q))
+        return match op {
+            .Lt => c is .Less
+            .Le => !(c is .Greater)
+            .Gt => c is .Greater
+            _ => !(c is .Less)
+        }
+    }
+    let p = vm.num_of(x)
+    let q = vm.num_of(y)
+    match op {
+        .Lt => p < q
+        .Le => p <= q
+        .Gt => p > q
+        _ => p >= q
+    }
+}
+
+// Calls
+
+fn Vm.eval_call(mut vm: Vm, callee: u32, args: Ids, optional: bool, scope: u32, pos: u32) -> Value fails { Fault } {
+    let recv: Value = .Undefined
+    let f: Value = .Undefined
+    let method: u32 = 0
+    match vm.a.node(callee) {
+        .Member(e, name, opt) => {
+            recv = vm.eval(e, scope)?
+            if vm.skips(recv, opt) { return .Undefined }
+            method = name
+        }
+        .Index(e, index, opt) => {
+            recv = vm.eval(e, scope)?
+            if vm.skips(recv, opt) { return .Undefined }
+            let i = vm.eval(index, scope)?
+            method = vm.a.intern(vm.text_of(i))
+            if vm.is_array(recv) {
+                f = vm.get_index(recv, i, pos)?
+                method = 0
+            }
+        }
+        _ => {
+            f = vm.eval(callee, scope)?
+            if vm.short { return .Undefined }
+        }
+    }
+    if method != 0 {
+        if recv is .Obj(id) {
+            if vm.own(id, method) is .Some(own) {
+                f = own
+                method = 0
+            }
+        }
+    }
+    if optional {
+        let missing = if method != 0 { !vm.has_method(recv, method) } else { is_nullish(f) }
+        if missing {
+            vm.short = true
+            return .Undefined
+        }
+    }
+    let list = vm.eval_list(args, scope)?
+    if method != 0 { return placed(try { vm.call_method(recv, method, list)? }, pos)? }
+    if !vm.is_callable(f) {
+        let what = match vm.a.node(callee) {
+            .Ident(name) | .Member(_, name, _) => vm.a.text(name).to_owned()
+            _ => vm.text_of(f)
+        }
+        fail fault("`$what` is not a function", pos)
+    }
+    placed(try { vm.call(f, list, recv)? }, pos)?
+}
+
+pub fn Vm.is_callable(vm: Vm, f: Value) -> bool {
+    match f {
+        .Native(_) => true
+        .Obj(id) => vm.objs[id.to_u64()].kind is .Func(_, _)
+        _ => false
+    }
+}
+
+/// Calls a script function or a built-in one.
+pub fn Vm.call(mut vm: Vm, f: Value, args: Vec<Value>, this: Value) -> Value fails { Fault } {
+    if f is .Native(n) { return vm.call_native(n, args, this)? }
+    let .Some(.Func(def, outer)) = vm.kind(f) else { fail fault("this value is not a function", 0) }
+    vm.depth += 1
+    if vm.depth > MAX_CALLS { fail fault("functions call each other too deeply", 0) }
+    let d = vm.a.funcs[def.to_u64()]
+    let mark = vm.closures
+    let scope = vm.push_scope(outer)
+    if !(this is .Undefined) {
+        let name = vm.a.intern("this")
+        vm.declare(scope, name, this, false)
+    }
+    for i in 0..d.params.n {
+        let p = vm.a.item(d.params, i)
+        if vm.a.node(p) is .PatRest(rest) {
+            let tail: Vec<Value> = []
+            for k in i.to_u64()..args.len() { tail.push(args[k]) }
+            let arr = vm.array(move tail)
+            vm.bind(rest, arr, scope, .Some(true))?
+        } else {
+            vm.bind(p, args.get_cloned(i.to_u64()) ?? .Undefined, scope, .Some(true))?
+        }
+    }
+    let result: Value = .Undefined
+    if d.is_expr {
+        result = vm.eval(d.body, scope)?
+    } else if vm.a.node(d.body) is .Block(ids) {
+        if vm.run_all(ids, scope)? is .Return(v) { result = v }
+    }
+    vm.pop_scope(scope, mark)
+    vm.depth -= 1
+    result
+}
+
+/// Every value a `for .. of` loop would visit.
+pub fn Vm.iterate(mut vm: Vm, v: Value, pos: u32) -> Vec<Value> fails { Fault } {
+    match v {
+        .Str(s) => {
+            let text = vm.a.text(s).to_owned()
+            let out: Vec<Value> = []
+            for c in text.chars() {
+                let one = std.text.from_scalar(c)
+                out.push(vm.str(move one))
+            }
+            out
+        }
+        .Obj(id) => {
+            let o = vm.objs[id.to_u64()]
+            match o.kind {
+                .Array | .SetObj => o.items.clone()
+                .MapObj => {
+                    let flat = o.items.clone()
+                    vm.pairs(flat)
+                }
+                _ => fail fault("this object is not iterable", pos)
+            }
+        }
+        _ => fail fault("${vm.text_of(v)} is not iterable", pos)
+    }
+}
+
+/// Groups `[k, v, k, v]` into `[[k, v], [k, v]]`.
+pub fn Vm.pairs(mut vm: Vm, flat: Vec<Value>) -> Vec<Value> {
+    let out: Vec<Value> = []
+    let i: u64 = 0
+    while i + 1 < flat.len() {
+        out.push(vm.array([flat[i], flat[i + 1]]))
+        i += 2
+    }
+    out
+}
+
+/// The property names of `v` as text values.
+pub fn Vm.key_values(mut vm: Vm, v: Value) -> Vec<Value> {
+    let out: Vec<Value> = []
+    let .Obj(id) = v else { return out }
+    let at = id.to_u64()
+    if vm.objs[at].kind is .Array {
+        for i in 0..vm.objs[at].items.len() { out.push(vm.str(num_text(i.to_f64()))) }
+        return out
+    }
+    for k in vm.objs[at].keys { out.push(.Str(k)) }
+    out
+}

@@ -1,0 +1,70 @@
+---
+import { link } from "../lib/site";
+
+interface Props { title: string; description?: string }
+const { title, description = "A static site engine written in Blood." } = Astro.props;
+const here = Astro.url.pathname;
+const nav = [["/guide/start/", "Guide"], ["/guide/differences/", "Compared with Astro"]];
+---
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="generator" content={Astro.generator} />
+    <title>{title}</title>
+    <link rel="icon" href={link("/favicon.svg")} type="image/svg+xml" />
+  </head>
+  <body>
+    <header>
+      <a class="name" href={link("/")}>Orbita</a>
+      <nav aria-label="Main">
+        {nav.map(([to, text]) => <a href={link(to)} aria-current={here === link(to) ? "page" : undefined}>{text}</a>)}
+      </nav>
+    </header>
+    <slot />
+  </body>
+</html>
+
+<style is:global>
+  :root {
+    color-scheme: light;
+    --paper: #f4f6f8;
+    --ink: #16202b;
+    --soft: #556373;
+    --line: #d3dae1;
+    --mark: #b3202c;
+    --code-bg: #16202b;
+    --code-fg: #e3e9ef;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 1.0625rem/1.65 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  }
+  a { color: inherit; text-decoration-color: var(--mark); text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
+  a:hover { color: var(--mark); }
+  :focus-visible { outline: 3px solid var(--mark); outline-offset: 3px; border-radius: 2px; }
+  h1, h2, h3 { line-height: 1.15; letter-spacing: -0.02em; text-wrap: balance; }
+  code { font: 0.9em/1.5 ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; }
+</style>
+
+<style>
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem 2rem;
+    flex-wrap: wrap;
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: 1.5rem;
+  }
+  .name { font-weight: 700; font-size: 1.25rem; letter-spacing: -0.02em; text-decoration: none; }
+  nav { display: flex; gap: 1.5rem; }
+  nav a { text-decoration: none; }
+  nav a[aria-current] { text-decoration: underline; text-decoration-color: var(--mark); text-decoration-thickness: 2px; }
+</style>

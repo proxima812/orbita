@@ -1,0 +1,1304 @@
+/// Properties, methods and global functions that scripts expect to exist.
+namespace orbita
+
+const GLOBALS: [(str, Native); 23] = [
+    ("Object", .ObjectNs), ("Array", .ArrayNs), ("Math", .MathNs), ("JSON", .JsonNs), ("Number", .NumberNs),
+    ("String", .StringNs), ("Boolean", .BooleanNs), ("Date", .DateNs), ("Promise", .PromiseNs), ("console", .ConsoleNs),
+    ("Map", .MapNs), ("Set", .SetNs), ("Error", .ErrorNs), ("TypeError", .ErrorNs), ("RegExp", .RegExpNs), ("URL", .UrlNs),
+    ("Response", .ResponseNs), ("parseInt", .ParseInt), ("parseFloat", .ParseFloat), ("isNaN", .IsNaN),
+    ("encodeURIComponent", .EncodeUriComponent), ("encodeURI", .EncodeUri), ("decodeURIComponent", .DecodeUriComponent),
+]
+
+pub fn Vm.install_globals(mut vm: Vm) {
+    for g in GLOBALS {
+        let name = vm.a.intern(g.0)
+        vm.declare(0, name, .Native(g.1), false)
+    }
+    let nan = vm.a.intern("NaN")
+    vm.declare(0, nan, .Num(std.f64.NAN), false)
+    let inf = vm.a.intern("Infinity")
+    vm.declare(0, inf, .Num(std.f64.INFINITY), false)
+}
+
+pub fn Vm.new_error(mut vm: Vm, msg: Value) -> Value {
+    let e = vm.new_obj(.Error, [], [])
+    vm.put_str(e, "message", msg)
+    let name = vm.str("Error")
+    vm.put_str(e, "name", name)
+    e
+}
+
+fn arg(args: Vec<Value>, i: u64) -> Value { args.get_cloned(i) ?? .Undefined }
+
+// Reading and writing properties
+
+/// A whole number that can index a list.
+fn index_of_num(n: f64) -> Option<u64> { if n >= 0.0 && n == n.trunc() && n < 4294967296.0 { .Some(n.to_u64()) } else { .None } }
+
+fn index_of_text(s: str) -> Option<u64> {
+    if s == "" || s.len() > 9 { return .None }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return .None }
+    }
+    .Some(std.num.parse_u64(s) ?? return .None)
+}
+
+pub fn Vm.get_index(mut vm: Vm, o: Value, i: Value, pos: u32) -> Value fails { Fault } {
+    if i is .Num(n) {
+        if index_of_num(n) is .Some(k) {
+            if o is .Obj(id) {
+                if vm.objs[id.to_u64()].kind is .Array { return vm.objs[id.to_u64()].items.get_cloned(k) ?? .Undefined }
+            }
+            if o is .Str(s) { return vm.char_value(s, k) }
+        }
+    }
+    let name = vm.a.intern(vm.text_of(i))
+    vm.get_member(o, name, pos)?
+}
+
+fn Vm.char_value(mut vm: Vm, s: u32, k: u64) -> Value {
+    let c = char_slice(vm.a.text(s), k, k + 1)
+    if c == "" { .Undefined } else { vm.str(move c) }
+}
+
+pub fn Vm.get_member(mut vm: Vm, o: Value, name: u32, pos: u32) -> Value fails { Fault } {
+    match o {
+        .Undefined | .Null => fail fault("cannot read `${vm.a.text(name)}` of ${vm.text_of(o)}", pos)
+        .Str(s) | .Html(s) => {
+            if vm.a.text(name) == "length" { return .Num(char_len(vm.a.text(s)).to_f64()) }
+            if index_of_text(vm.a.text(name)) is .Some(k) { return vm.char_value(s, k) }
+            .Undefined
+        }
+        .Native(n) => vm.static_value(n, vm.a.text(name).to_owned())
+        .Obj(id) => {
+            if vm.own(id, name) is .Some(v) { return v }
+            let at = id.to_u64()
+            match vm.objs[at].kind {
+                .Array => {
+                    if vm.a.text(name) == "length" { return .Num(vm.objs[at].items.len().to_f64()) }
+                    if index_of_text(vm.a.text(name)) is .Some(k) { return vm.objs[at].items.get_cloned(k) ?? .Undefined }
+                }
+                .SetObj => if vm.a.text(name) == "size" { return .Num(vm.objs[at].items.len().to_f64()) }
+                .MapObj => if vm.a.text(name) == "size" { return .Num((vm.objs[at].items.len() / 2).to_f64()) }
+                _ => {}
+            }
+            .Undefined
+        }
+        _ => .Undefined
+    }
+}
+
+fn Vm.static_value(vm: Vm, n: Native, name: str) -> Value {
+    match (n, name) {
+        (.MathNs, "PI") => .Num(std.f64.PI)
+        (.MathNs, "E") => .Num(std.f64.E)
+        (.MathNs, "SQRT2") => .Num(1.4142135623730951)
+        (.NumberNs, "MAX_SAFE_INTEGER") => .Num(9007199254740991.0)
+        (.NumberNs, "MIN_SAFE_INTEGER") => .Num(-9007199254740991.0)
+        (.NumberNs, "POSITIVE_INFINITY") => .Num(std.f64.INFINITY)
+        (.NumberNs, "NEGATIVE_INFINITY") => .Num(std.f64.NEG_INFINITY)
+        (.NumberNs, "NaN") => .Num(std.f64.NAN)
+        _ => .Undefined
+    }
+}
+
+pub fn Vm.set_member(mut vm: Vm, o: Value, name: u32, v: Value, pos: u32) fails { Fault } {
+    let .Obj(id) = o else { fail fault("cannot set `${vm.a.text(name)}` of ${vm.text_of(o)}", pos) }
+    if vm.objs[id.to_u64()].kind is .Array {
+        if vm.a.text(name) == "length" {
+            vm.objs[id.to_u64()].items.truncate(index_of_num(vm.num_of(v)) ?? 0)
+            return
+        }
+        if index_of_text(vm.a.text(name)) is .Some(k) {
+            vm.set_index(o, .Num(k.to_f64()), v, pos)?
+            return
+        }
+    }
+    vm.put(o, name, v)
+}
+
+pub fn Vm.set_index(mut vm: Vm, o: Value, i: Value, v: Value, pos: u32) fails { Fault } {
+    if (o is .Obj(id)) && (i is .Num(n)) {
+        let at = id.to_u64()
+        if vm.objs[at].kind is .Array {
+            let k = index_of_num(n) ?? fail fault("a list cannot be indexed by ${num_text(n)}", pos)
+            if k > vm.objs[at].items.len() + 1_000_000 { fail fault("this list would become too long", pos) }
+            while vm.objs[at].items.len() <= k { vm.objs[at].items.push(.Undefined) }
+            vm.objs[at].items[k] = v
+            return
+        }
+    }
+    let name = vm.a.intern(vm.text_of(i))
+    vm.set_member(o, name, v, pos)?
+}
+
+// Text by characters
+
+/// How many characters `s` has. Characters outside the Basic Multilingual Plane count once.
+pub fn char_len(s: str) -> u64 {
+    let b: [u8] = s
+    let n: u64 = 0
+    for c in b { if (c & 0xC0) != 0x80 { n += 1 } }
+    n
+}
+
+/// The byte where character `k` starts, or the length of `s` past its end.
+fn byte_at(s: str, k: u64) -> u64 {
+    let b: [u8] = s
+    let n: u64 = 0
+    for i in 0..b.len() {
+        if (b[i] & 0xC0) == 0x80 { continue }
+        if n == k { return i }
+        n += 1
+    }
+    b.len()
+}
+
+pub fn char_slice(s: str, from: u64, to: u64) -> str {
+    if to <= from { return "" }
+    let a = byte_at(s, from)
+    let z = byte_at(s, to)
+    s[a..z].clone()
+}
+
+/// A `slice`-style position: negative counts from the end, and everything is kept in range.
+fn Vm.position(vm: Vm, v: Value, len: u64, missing: u64) -> u64 {
+    if v is .Undefined { return missing }
+    let n = vm.num_of(v)
+    if n.is_nan() { return 0 }
+    let m = if n < 0.0 { n + len.to_f64() } else { n }
+    std.f64.clamp(m.trunc(), 0.0, len.to_f64()).to_u64()
+}
+
+fn find_text(s: str, needle: str, from: u64) -> Option<u64> {
+    let r: Option<u64> = try std.text.find_from(s, needle, from)
+    r
+}
+
+// Methods
+
+fn is_text_method(name: str) -> bool {
+    match name {
+        "charAt" | "charCodeAt" | "codePointAt" | "at" | "indexOf" | "lastIndexOf" | "includes" | "startsWith" | "endsWith" | "slice" => true
+        "substring" | "substr" | "split" | "trim" | "trimStart" | "trimEnd" | "toUpperCase" | "toLowerCase" => true
+        "toLocaleUpperCase" | "toLocaleLowerCase" | "replace" | "replaceAll" | "repeat" | "padStart" | "padEnd" | "concat" => true
+        "match" | "matchAll" | "normalize" | "localeCompare" | "toString" | "valueOf" => true
+        _ => false
+    }
+}
+
+fn is_list_method(name: str) -> bool {
+    match name {
+        "push" | "pop" | "shift" | "unshift" | "slice" | "splice" | "concat" | "join" | "reverse" | "toReversed" | "indexOf" => true
+        "lastIndexOf" | "includes" | "find" | "findIndex" | "findLast" | "filter" | "map" | "forEach" | "some" | "every" => true
+        "reduce" | "reduceRight" | "flat" | "flatMap" | "sort" | "toSorted" | "fill" | "at" | "keys" | "entries" | "values" => true
+        "with" | "toString" => true
+        _ => false
+    }
+}
+
+/// Whether `o.name?.()` has something to call.
+pub fn Vm.has_method(vm: Vm, o: Value, method: u32) -> bool {
+    let name = vm.a.text(method)
+    match o {
+        .Str(_) => is_text_method(name)
+        .Obj(_) => match vm.kind(o) {
+            .Some(.Array) => is_list_method(name)
+            .Some(.Plain) => false
+            _ => true
+        }
+        .Num(_) | .Native(_) | .Html(_) | .Bool(_) => true
+        _ => false
+    }
+}
+
+pub fn Vm.call_method(mut vm: Vm, o: Value, method: u32, args: Vec<Value>) -> Value fails { Fault } {
+    let name = vm.a.text(method).to_owned()
+    match o {
+        .Undefined | .Null => fail fault("cannot read `$name` of ${vm.text_of(o)}", 0)
+        .Native(n) => vm.call_static(n, name, args)?
+        .Str(s) | .Html(s) => {
+            let text = vm.a.text(s).to_owned()
+            vm.text_method(text, name, args)?
+        }
+        .Num(n) => vm.num_method(n, name, args)?
+        .Bool(_) => vm.str(vm.text_of(o))
+        .Obj(id) => match vm.objs[id.to_u64()].kind {
+            .Array => vm.list_method(id, name, args)?
+            .Date(ms) => vm.date_method(ms, name, args)?
+            .MapObj => vm.map_method(id, name, args)?
+            .SetObj => vm.set_method(id, name, args)?
+            .Regex(re, global) => vm.regex_method(re, global, name, args)?
+            .Func(_, _) => match name {
+                "call" => {
+                    let rest: Vec<Value> = []
+                    for i in 1..args.len() { rest.push(args[i]) }
+                    vm.call(o, rest, arg(args, 0))?
+                }
+                "apply" => {
+                    let list = vm.items(arg(args, 1))
+                    vm.call(o, list, arg(args, 0))?
+                }
+                _ => fail fault("functions have no `$name` method", 0)
+            }
+            _ => match name {
+                "toString" => vm.str(vm.text_of(o))
+                "hasOwnProperty" => {
+                    let key = vm.a.intern(vm.text_of(arg(args, 0)))
+                    .Bool(vm.own(id, key) is .Some(_))
+                }
+                _ => fail fault("`$name` is not a function", 0)
+            }
+        }
+    }
+}
+
+fn Vm.texts(mut vm: Vm, parts: Vec<str>) -> Value {
+    let out: Vec<Value> = []
+    for p in parts { out.push(vm.str(p.clone())) }
+    vm.array(move out)
+}
+
+fn Vm.text_method(mut vm: Vm, s: str, name: str, args: Vec<Value>) -> Value fails { Fault } {
+    let first = arg(args, 0)
+    let second = arg(args, 1)
+    match name {
+        "toString" | "valueOf" | "normalize" => vm.str(s.clone())
+        "trim" => vm.str(s.trim())
+        "trimStart" => vm.str(std.text.trim_start(s))
+        "trimEnd" => vm.str(std.text.trim_end(s))
+        "toUpperCase" | "toLocaleUpperCase" => vm.str(std.text.upper(s))
+        "toLowerCase" | "toLocaleLowerCase" => vm.str(std.text.lower(s))
+        "includes" => .Bool(s.contains(vm.text_of(first)))
+        "startsWith" => {
+            let at = byte_at(s, vm.position(second, char_len(s), 0))
+            .Bool(std.text.matches_at(s, at, vm.text_of(first)))
+        }
+        "endsWith" => .Bool(s.ends_with(vm.text_of(first)))
+        "indexOf" => {
+            let from = byte_at(s, vm.position(second, char_len(s), 0))
+            match find_text(s, vm.text_of(first), from) {
+                .Some(i) => .Num(char_len(s[0..i]).to_f64())
+                .None => .Num(-1.0)
+            }
+        }
+        "lastIndexOf" => {
+            let r: Option<u64> = try std.text.rfind(s, vm.text_of(first))
+            match r {
+                .Some(i) => .Num(char_len(s[0..i]).to_f64())
+                .None => .Num(-1.0)
+            }
+        }
+        "at" => {
+            let len = char_len(s)
+            let n = vm.num_of(first)
+            let k = if n.is_nan() { 0.0 } else if n < 0.0 { n + len.to_f64() } else { n }
+            if k < 0.0 || k >= len.to_f64() { return .Undefined }
+            vm.str(char_slice(s, k.to_u64(), k.to_u64() + 1))
+        }
+        "charAt" => {
+            let k = vm.position(first, char_len(s), 0)
+            vm.str(char_slice(s, k, k + 1))
+        }
+        "charCodeAt" | "codePointAt" => {
+            let k = vm.position(first, char_len(s), 0)
+            let c = char_slice(s, k, k + 1)
+            if c == "" { return .Num(std.f64.NAN) }
+            let code: u32 = 0
+            for x in c.chars() { code = x + 0 }
+            .Num(code.to_f64())
+        }
+        "slice" => {
+            let len = char_len(s)
+            vm.str(char_slice(s, vm.position(first, len, 0), vm.position(second, len, len)))
+        }
+        "substring" => {
+            let len = char_len(s)
+            let a = if vm.num_of(first) < 0.0 { 0 } else { vm.position(first, len, 0) }
+            let b = if vm.num_of(second) < 0.0 { 0 } else { vm.position(second, len, len) }
+            vm.str(char_slice(s, std.num.min(a, b), std.num.max(a, b)))
+        }
+        "substr" => {
+            let len = char_len(s)
+            let a = vm.position(first, len, 0)
+            let n = if second is .Undefined { len } else { vm.position(second, len, 0) }
+            vm.str(char_slice(s, a, a + n))
+        }
+        "repeat" => {
+            let n = vm.num_of(first)
+            if n.is_nan() || n < 0.0 || n * s.len().to_f64() > 1e8 { fail fault("`repeat` was given ${num_text(n)}", 0) }
+            vm.str(std.text.repeat(s, n.to_u64()))
+        }
+        "padStart" | "padEnd" => {
+            let want = index_of_num(vm.num_of(first)) ?? 0
+            let fill = if second is .Undefined { " " } else { vm.text_of(second) }
+            let len = char_len(s)
+            if want <= len || fill == "" || want > 1_000_000 { return vm.str(s.clone()) }
+            let gap = want - len
+            let run = char_slice(std.text.repeat(fill, gap / char_len(fill) + 1), 0, gap)
+            vm.str(if name == "padStart" { "$run$s" } else { "$s$run" })
+        }
+        "concat" => {
+            let out = s.clone()
+            for x in args { out.push(vm.text_of(x)) }
+            vm.str(move out)
+        }
+        "localeCompare" => {
+            let c = std.text.cmp(std.text.lower(s), std.text.lower(vm.text_of(first)))
+            .Num(match c { .Less => -1.0, .Equal => 0.0, .Greater => 1.0 })
+        }
+        "split" => {
+            if vm.kind(first) is .Some(.Regex(re, _)) { return vm.regex_split(re, s) }
+            if first is .Undefined { return vm.texts([s.clone()]) }
+            let sep = vm.text_of(first)
+            let parts: Vec<str> = []
+            if sep == "" { for c in s.chars() { parts.push(std.text.from_scalar(c)) } } else { parts = s.split(sep) }
+            if (second is .Num(n)) && n >= 0.0 { parts.truncate(std.num.min(n.to_u64(), parts.len())) }
+            vm.texts(parts)
+        }
+        "replace" | "replaceAll" => vm.replace(s, first, second, name == "replaceAll")?
+        "match" | "matchAll" => {
+            let .Some(.Regex(re, global)) = vm.kind(first) else { fail fault("`$name` needs a regular expression", 0) }
+            vm.regex_match(re, global, s, name == "matchAll")
+        }
+        _ => fail fault("text has no `$name` method", 0)
+    }
+}
+
+fn Vm.num_method(mut vm: Vm, n: f64, name: str, args: Vec<Value>) -> Value fails { Fault } {
+    let first = arg(args, 0)
+    match name {
+        "toFixed" => vm.str(std.text.fmt_f64_fixed(n, std.num.min(index_of_num(vm.num_of(first)) ?? 0, 18)))
+        "toString" => {
+            let radix = index_of_num(vm.num_of(first)) ?? 10
+            if radix == 10 || radix < 2 || radix > 36 || n != n.trunc() || n.abs() > 1e15 { return vm.str(num_text(n)) }
+            let left = n.abs().to_u64()
+            let digits: Vec<u8> = []
+            while left > 0 || digits.len() == 0 {
+                let d = (left % radix).to_u8()
+                digits.push(if d < 10 { '0' + d } else { 'a' + (d - 10) })
+                left /= radix
+            }
+            if n < 0.0 { digits.push('-') }
+            digits.reverse()
+            vm.str(digits.into_str_lossy())
+        }
+        "toLocaleString" => {
+            let locale = if first is .Str(_) { vm.text_of(first) } else { "en-US" }
+            vm.str(group_digits(n, if locale.starts_with("ru") { "\u{a0}" } else { "," }, if locale.starts_with("ru") { "," } else { "." }))
+        }
+        "valueOf" => .Num(n)
+        _ => fail fault("numbers have no `$name` method", 0)
+    }
+}
+
+/// `1234567.5` as `1,234,567.5`.
+fn group_digits(n: f64, sep: str, point: str) -> str {
+    let s = num_text((n.abs() * 1000.0).round() / 1000.0)
+    let parts = s.split(".")
+    let whole = parts[0].clone()
+    let out = if n < 0.0 { "-" } else { "" }
+    for i in 0..whole.len() {
+        if i > 0 && (whole.len() - i) % 3 == 0 { out.push(sep) }
+        out.push_byte(whole.byte(i))
+    }
+    if parts.len() > 1 {
+        out.push(point)
+        out.push(parts[1])
+    }
+    out
+}
+
+fn Vm.date_method(mut vm: Vm, ms: f64, name: str, args: Vec<Value>) -> Value fails { Fault } {
+    if ms.is_nan() && name != "getTime" && name != "valueOf" && !name.starts_with("toLocale") && name != "toString" { fail fault("this date is not valid", 0) }
+    let c = civil(if ms.is_nan() { 0.0 } else { ms })
+    match name {
+        "getTime" | "valueOf" => .Num(ms)
+        "getFullYear" | "getUTCFullYear" => .Num(c.year.to_f64())
+        "getMonth" | "getUTCMonth" => .Num((c.month - 1).to_f64())
+        "getDate" | "getUTCDate" => .Num(c.day.to_f64())
+        "getDay" | "getUTCDay" => .Num(c.weekday.to_f64())
+        "getHours" | "getUTCHours" => .Num(c.hour.to_f64())
+        "getMinutes" | "getUTCMinutes" => .Num(c.minute.to_f64())
+        "getSeconds" | "getUTCSeconds" => .Num(c.second.to_f64())
+        "getMilliseconds" => .Num(c.ms.to_f64())
+        "getTimezoneOffset" => .Num(0.0)
+        "toISOString" | "toJSON" => vm.str(iso_text(ms))
+        "toUTCString" | "toString" => vm.str(date_text(ms))
+        "toDateString" => vm.str(locale_date(ms, "en-US", DateStyle { weekday: "short", month: "short", day: "2-digit", year: "numeric" }))
+        "toLocaleDateString" | "toLocaleString" => {
+            let first = arg(args, 0)
+            let locale = if first is .Str(_) { vm.text_of(first) } else { "en-US" }
+            let o = arg(args, 1)
+            let style = DateStyle { weekday: vm.option(o, "weekday"), year: vm.option(o, "year"), month: vm.option(o, "month"), day: vm.option(o, "day") }
+            vm.str(locale_date(ms, locale, style))
+        }
+        _ => fail fault("dates have no `$name` method", 0)
+    }
+}
+
+/// The text of an optional setting, empty when it is missing.
+pub fn Vm.option(mut vm: Vm, o: Value, key: str) -> str {
+    let v = vm.prop(o, key)
+    if is_nullish(v) { "" } else { vm.text_of(v) }
+}
+
+// Lists
+
+fn Vm.compare(mut vm: Vm, f: Value, x: Value, y: Value) -> Ordering fails { Fault } {
+    if x is .Undefined { return if y is .Undefined { .Equal } else { .Greater } }
+    if y is .Undefined { return .Less }
+    if f is .Undefined { return std.text.cmp(vm.text_of(x), vm.text_of(y)) }
+    let r = vm.num_of(vm.call(f, [x, y], .Undefined)?)
+    if r < 0.0 { .Less } else if r > 0.0 { .Greater } else { .Equal }
+}
+
+fn Vm.sorted(mut vm: Vm, move items: Vec<Value>, f: Value) -> Vec<Value> fails { Fault } {
+    items.sort_by { x, y => vm.compare(f, x, y)? }?
+    items
+}
+
+fn Vm.flatten(vm: Vm, items: Vec<Value>, depth: f64, mut out: Vec<Value>) {
+    for x in items {
+        if depth >= 1.0 && vm.is_array(x) { vm.flatten(vm.items(x), depth - 1.0, mut out) } else { out.push(x) }
+    }
+}
+
+fn Vm.list_method(mut vm: Vm, id: u32, name: str, args: Vec<Value>) -> Value fails { Fault } {
+    let at = id.to_u64()
+    let this: Value = .Obj(id)
+    let f = arg(args, 0)
+    let len = vm.objs[at].items.len()
+    // Methods that change the list in place.
+    match name {
+        "push" => {
+            for x in args { vm.objs[at].items.push(x) }
+            return .Num(vm.objs[at].items.len().to_f64())
+        }
+        "pop" => return vm.objs[at].items.pop() ?? .Undefined
+        "shift" => return if len == 0 { .Undefined } else { vm.objs[at].items.remove(0) ?? .Undefined }
+        "unshift" => {
+            let all = args.clone()
+            for x in vm.objs[at].items { all.push(x) }
+            vm.objs[at].items = move all
+            return .Num(vm.objs[at].items.len().to_f64())
+        }
+        "reverse" => {
+            vm.objs[at].items.reverse()
+            return this
+        }
+        "sort" => {
+            let all = vm.sorted(vm.objs[at].items.clone(), f)?
+            vm.objs[at].items = move all
+            return this
+        }
+        "fill" => {
+            for i in vm.position(arg(args, 1), len, 0)..vm.position(arg(args, 2), len, len) { vm.objs[at].items[i] = f }
+            return this
+        }
+        "splice" => {
+            let from = vm.position(f, len, 0)
+            let count = if args.len() < 2 { len - from } else { std.num.min(vm.position(args[1], len, 0), len - from) }
+            let old = vm.objs[at].items.clone()
+            let all = old.slice(0, from)
+            for i in 2..args.len() { all.push(args[i]) }
+            for i in from + count..len { all.push(old[i]) }
+            vm.objs[at].items = move all
+            return vm.array(old.slice(from, from + count))
+        }
+        _ => {}
+    }
+    let items = vm.objs[at].items.clone()
+    match name {
+        "slice" => {
+            let from = vm.position(f, len, 0)
+            let to = std.num.max(from, vm.position(arg(args, 1), len, len))
+            vm.array(items.slice(from, to))
+        }
+        "concat" => {
+            for x in args { if vm.is_array(x) { for y in vm.items(x) { items.push(y) } } else { items.push(x) } }
+            vm.array(move items)
+        }
+        "join" => {
+            let sep = if f is .Undefined { "," } else { vm.text_of(f) }
+            // Joining markup gives markup, so `list.map(..).join("")` still renders.
+            let markup = false
+            let parts: Vec<str> = []
+            for x in items {
+                if x is .Html(_) { markup = true }
+                parts.push(if is_nullish(x) { "" } else { vm.text_of(x) })
+            }
+            let s = std.text.join(parts, sep)
+            if markup { .Html(vm.a.store(move s)) } else { vm.str(move s) }
+        }
+        "toString" => vm.str(vm.text_of(this))
+        "toReversed" => {
+            items.reverse()
+            vm.array(move items)
+        }
+        "toSorted" => {
+            let all = vm.sorted(move items, f)?
+            vm.array(move all)
+        }
+        "with" => {
+            let k = vm.position(f, len, 0)
+            if k < len { items[k] = arg(args, 1) }
+            vm.array(move items)
+        }
+        "at" => {
+            let n = vm.num_of(f)
+            let k = if n.is_nan() { 0.0 } else if n < 0.0 { n + len.to_f64() } else { n }
+            if k < 0.0 { .Undefined } else { items.get_cloned(k.to_u64()) ?? .Undefined }
+        }
+        "includes" => {
+            for x in items { if vm.strict_eq(x, f) { return .Bool(true) } }
+            .Bool(false)
+        }
+        "indexOf" => {
+            for i in 0..len { if vm.strict_eq(items[i], f) { return .Num(i.to_f64()) } }
+            .Num(-1.0)
+        }
+        "lastIndexOf" => {
+            let r: f64 = -1.0
+            for i in 0..len { if vm.strict_eq(items[i], f) { r = i.to_f64() } }
+            .Num(r)
+        }
+        "keys" => vm.array(Vec.from_fn(len) { i => Value.Num(i.to_f64()) })
+        "values" => vm.array(move items)
+        "entries" => {
+            let out: Vec<Value> = []
+            for i in 0..len { out.push(vm.array([.Num(i.to_f64()), items[i]])) }
+            vm.array(move out)
+        }
+        "flat" => {
+            let out: Vec<Value> = []
+            vm.flatten(items, if f is .Undefined { 1.0 } else { vm.num_of(f) }, mut out)
+            vm.array(move out)
+        }
+        "map" | "flatMap" => {
+            let out: Vec<Value> = []
+            for i in 0..len {
+                let r = vm.call(f, [items[i], .Num(i.to_f64()), this], .Undefined)?
+                if name == "flatMap" && vm.is_array(r) { for y in vm.items(r) { out.push(y) } } else { out.push(r) }
+            }
+            vm.array(move out)
+        }
+        "filter" => {
+            let out: Vec<Value> = []
+            for i in 0..len {
+                let r = vm.call(f, [items[i], .Num(i.to_f64()), this], .Undefined)?
+                if truthy(vm, r) { out.push(items[i]) }
+            }
+            vm.array(move out)
+        }
+        "forEach" => {
+            for i in 0..len { let _ = vm.call(f, [items[i], .Num(i.to_f64()), this], .Undefined)? }
+            .Undefined
+        }
+        "find" | "findIndex" | "some" | "every" | "findLast" => {
+            for n in 0..len {
+                let i = if name == "findLast" { len - 1 - n } else { n }
+                let hit = truthy(vm, vm.call(f, [items[i], .Num(i.to_f64()), this], .Undefined)?)
+                if name == "every" {
+                    if !hit { return .Bool(false) }
+                } else if hit {
+                    return match name {
+                        "some" => .Bool(true)
+                        "findIndex" => .Num(i.to_f64())
+                        _ => items[i]
+                    }
+                }
+            }
+            match name {
+                "some" => .Bool(false)
+                "every" => .Bool(true)
+                "findIndex" => .Num(-1.0)
+                _ => .Undefined
+            }
+        }
+        "reduce" | "reduceRight" => {
+            let order: Vec<u64> = Vec.from_fn(len) { i => i }
+            if name == "reduceRight" { order.reverse() }
+            let acc = arg(args, 1)
+            let start: u64 = 0
+            if args.len() < 2 {
+                if len == 0 { fail fault("`$name` of an empty list needs a starting value", 0) }
+                acc = items[order[0]]
+                start = 1
+            }
+            for n in start..len {
+                let i = order[n]
+                acc = vm.call(f, [acc, items[i], .Num(i.to_f64()), this], .Undefined)?
+            }
+            acc
+        }
+        _ => fail fault("lists have no `$name` method", 0)
+    }
+}
+
+// Map and Set
+
+fn Vm.find_key(vm: Vm, id: u32, key: Value, stride: u64) -> Option<u64> {
+    let items = vm.objs[id.to_u64()].items
+    let i: u64 = 0
+    while i < items.len() {
+        if vm.strict_eq(items[i], key) { return .Some(i) }
+        i += stride
+    }
+    .None
+}
+
+fn Vm.map_method(mut vm: Vm, id: u32, name: str, args: Vec<Value>) -> Value fails { Fault } {
+    let at = id.to_u64()
+    let key = arg(args, 0)
+    match name {
+        "get" => match vm.find_key(id, key, 2) {
+            .Some(i) => vm.objs[at].items[i + 1]
+            .None => .Undefined
+        }
+        "has" => .Bool(vm.find_key(id, key, 2) is .Some(_))
+        "set" => {
+            match vm.find_key(id, key, 2) {
+                .Some(i) => vm.objs[at].items[i + 1] = arg(args, 1)
+                .None => {
+                    vm.objs[at].items.push(key)
+                    vm.objs[at].items.push(arg(args, 1))
+                }
+            }
+            .Obj(id)
+        }
+        "delete" => match vm.find_key(id, key, 2) {
+            .Some(i) => {
+                let _ = vm.objs[at].items.remove(i + 1) ?? Value.Undefined
+                let _ = vm.objs[at].items.remove(i) ?? Value.Undefined
+                .Bool(true)
+            }
+            .None => .Bool(false)
+        }
+        "clear" => {
+            vm.objs[at].items.clear()
+            .Undefined
+        }
+        "keys" | "values" | "entries" | "forEach" => {
+            let flat = vm.objs[at].items.clone()
+            if name == "entries" {
+                let out = vm.pairs(flat)
+                return vm.array(move out)
+            }
+            let out: Vec<Value> = []
+            let i: u64 = 0
+            while i < flat.len() {
+                if name == "forEach" { let _ = vm.call(key, [flat[i + 1], flat[i], .Obj(id)], .Undefined)? } else { out.push(if name == "keys" { flat[i] } else { flat[i + 1] }) }
+                i += 2
+            }
+            if name == "forEach" { .Undefined } else { vm.array(move out) }
+        }
+        _ => fail fault("maps have no `$name` method", 0)
+    }
+}
+
+fn Vm.set_method(mut vm: Vm, id: u32, name: str, args: Vec<Value>) -> Value fails { Fault } {
+    let at = id.to_u64()
+    let key = arg(args, 0)
+    match name {
+        "has" => .Bool(vm.find_key(id, key, 1) is .Some(_))
+        "add" => {
+            if vm.find_key(id, key, 1) is .None { vm.objs[at].items.push(key) }
+            .Obj(id)
+        }
+        "delete" => match vm.find_key(id, key, 1) {
+            .Some(i) => {
+                let _ = vm.objs[at].items.remove(i) ?? Value.Undefined
+                .Bool(true)
+            }
+            .None => .Bool(false)
+        }
+        "clear" => {
+            vm.objs[at].items.clear()
+            .Undefined
+        }
+        "keys" | "values" => vm.array(vm.objs[at].items.clone())
+        "forEach" => {
+            let items = vm.objs[at].items.clone()
+            for x in items { let _ = vm.call(key, [x, x, .Obj(id)], .Undefined)? }
+            .Undefined
+        }
+        _ => fail fault("sets have no `$name` method", 0)
+    }
+}
+
+// Global functions
+
+pub fn Vm.construct(mut vm: Vm, n: Native, args: Vec<Value>) -> Value fails { Fault } {
+    let first = arg(args, 0)
+    match n {
+        .DateNs => {
+            let ms: f64 = vm.now_ms
+            if args.len() == 1 {
+                ms = match first {
+                    .Str(s) => parse_date_text(vm.a.text(s))
+                    _ => vm.num_of(first)
+                }
+            } else if args.len() > 1 {
+                let parts: Vec<i64> = [0, 0, 1, 0, 0, 0, 0]
+                for i in 0..std.num.min(args.len(), 7) {
+                    let x = vm.num_of(args[i])
+                    if !(x.abs() < 1e9) { return vm.new_obj(.Date(std.f64.NAN), [], []) }
+                    parts[i] = x.to_i64()
+                }
+                ms = from_civil(parts[0], parts[1] + 1, parts[2], parts[3], parts[4], parts[5], parts[6])
+            }
+            // The range every script engine agrees on.
+            if !(ms.abs() <= 8.64e15) { ms = std.f64.NAN }
+            vm.new_obj(.Date(ms.trunc()), [], [])
+        }
+        .MapNs => {
+            let m = vm.new_obj(.MapObj, [], [])
+            let .Obj(id) = m else { return m }
+            if !is_nullish(first) {
+                for pair in vm.iterate(first, 0)? { let _ = vm.map_method(id, "set", vm.items(pair))? }
+            }
+            m
+        }
+        .SetNs => {
+            let s = vm.new_obj(.SetObj, [], [])
+            let .Obj(id) = s else { return s }
+            if !is_nullish(first) {
+                for x in vm.iterate(first, 0)? { let _ = vm.set_method(id, "add", [x])? }
+            }
+            s
+        }
+        .ErrorNs => {
+            let msg = vm.str(if first is .Undefined { "" } else { vm.text_of(first) })
+            vm.new_error(msg)
+        }
+        .ArrayNs => {
+            if args.len() == 1 && (first is .Num(len)) {
+                if len < 0.0 || len > 1e7 { fail fault("a list cannot have ${num_text(len)} items", 0) }
+                return vm.array(Vec.filled(len.to_u64(), Value.Undefined))
+            }
+            vm.array(args.clone())
+        }
+        .ObjectNs => vm.plain()
+        .RegExpNs => {
+            let body = vm.text_of(first)
+            let flags = if args.len() > 1 { vm.text_of(args[1]) } else { "" }
+            vm.new_regex(body, flags, 0)?
+        }
+        .UrlNs => {
+            let text = vm.text_of(first)
+            let base = if args.len() > 1 && !is_nullish(args[1]) { vm.text_of(args[1]) } else { "" }
+            vm.new_url(text, base)?
+        }
+        .ResponseNs => {
+            let r = vm.plain()
+            vm.put_str(r, "body", first)
+            let status = vm.prop(arg(args, 1), "status")
+            vm.put_str(r, "status", if status is .Undefined { .Num(200.0) } else { status })
+            vm.put_str(r, "headers", vm.prop(arg(args, 1), "headers"))
+            r
+        }
+        _ => fail fault("this cannot be created with `new`", 0)
+    }
+}
+
+/// Splits an absolute URL into its origin and the path after it.
+pub fn split_origin(url: str) -> (str, str) {
+    let scheme = find_text(url, "://", 0) ?? return ("", url.clone())
+    let slash = find_text(url, "/", scheme + 3) ?? return (url.clone(), "/")
+    (url[0..slash].clone(), url[slash..url.len()].clone())
+}
+
+pub fn Vm.new_url(mut vm: Vm, text: str, base: str) -> Value fails { Fault } {
+    let full = text.clone()
+    if !text.contains("://") {
+        let (origin, path) = split_origin(base)
+        if origin == "" { fail fault("`$text` is not an absolute URL; set `site` in orbita.config.json", 0) }
+        full = if text.starts_with("/") { "$origin$text" } else {
+            let dir = path[0..(std.text.rfind(path, "/") ?? 0) + 1]
+            "$origin$dir$text"
+        }
+    }
+    let (origin, rest) = split_origin(full)
+    let hash = find_text(rest, "#", 0) ?? rest.len()
+    let query = std.num.min(find_text(rest, "?", 0) ?? hash, hash)
+    let host = origin[(find_text(origin, "://", 0) ?? 0) + 3..origin.len()].clone()
+    let u = vm.plain()
+    let fields: Vec<(str, str)> = [
+        ("href", "$origin$rest"), ("origin", origin.clone()), ("host", host.clone()), ("hostname", host.split(":")[0].clone()),
+        ("pathname", rest[0..query].clone()), ("search", rest[query..hash].clone()), ("hash", rest[hash..rest.len()].clone()),
+    ]
+    for f in fields {
+        let v = vm.str(f.1.clone())
+        vm.put_str(u, f.0, v)
+    }
+    u
+}
+
+pub fn Vm.call_native(mut vm: Vm, n: Native, args: Vec<Value>, this: Value) -> Value fails { Fault } {
+    let first = arg(args, 0)
+    match n {
+        .StringNs => vm.str(if args.len() == 0 { "" } else { vm.text_of(first) })
+        .NumberNs => .Num(if args.len() == 0 { 0.0 } else { vm.num_of(first) })
+        .BooleanNs => .Bool(truthy(vm, first))
+        .ParseFloat | .ParseInt => {
+            let s = vm.text_of(first).trim()
+            let radix = index_of_num(vm.num_of(arg(args, 1))) ?? 10
+            .Num(if n == .ParseInt { parse_int(s, radix) } else { parse_leading(s) })
+        }
+        .IsNaN => .Bool(vm.num_of(first).is_nan())
+        .EncodeUriComponent => vm.str(percent_encode(vm.text_of(first), "-_.!~*'()"))
+        .EncodeUri => vm.str(percent_encode(vm.text_of(first), "-_.!~*'();/?:@&=+$,#"))
+        .DecodeUriComponent => vm.str(percent_decode(vm.text_of(first)))
+        .Identity => first
+        .DateNs => vm.str(date_text(vm.now_ms))
+        .ErrorNs | .ArrayNs | .RegExpNs => vm.construct(n, args)?
+        .ObjectNs => if is_nullish(first) { vm.plain() } else { first }
+        .GetCollection => vm.get_collection(vm.text_of(first), arg(args, 1))?
+        .GetEntry => vm.get_entry(args)
+        .RenderEntry => vm.render_entry(if args.len() == 0 { this } else { first })?
+        .Paginate => vm.paginate(first, arg(args, 1))?
+        .SlotHas | .SlotRender => {
+            let slots = vm.prop(this, "*slots*")
+            let v = vm.prop(slots, vm.text_of(first))
+            if n == .SlotHas { return .Bool(!(v is .Undefined)) }
+            if vm.is_callable(v) { vm.call(v, vm.items(arg(args, 1)), .Undefined)? } else { v }
+        }
+        .Redirect => {
+            vm.page.redirect = vm.text_of(first)
+            .Undefined
+        }
+        _ => fail fault("this built-in object cannot be called", 0)
+    }
+}
+
+fn parse_int(s: str, radix: u64) -> f64 {
+    let i: u64 = 0
+    let negative = s.starts_with("-")
+    if negative || s.starts_with("+") { i = 1 }
+    let base = radix
+    if std.text.matches_at(s, i, "0x") {
+        base = 16
+        i += 2
+    }
+    let v: f64 = 0.0
+    let any = false
+    while i < s.len() {
+        let c = std.text.ascii_lower(s.byte(i))
+        let d: u64 = if std.text.is_ascii_digit(c) { (c - '0').to_u64() } else if std.text.is_ascii_alpha(c) { (c - 'a').to_u64() + 10 } else { 99 }
+        if d >= base { break }
+        v = v * base.to_f64() + d.to_f64()
+        any = true
+        i += 1
+    }
+    if !any { std.f64.NAN } else if negative { -v } else { v }
+}
+
+/// The number at the start of `s`, ignoring whatever follows it.
+fn parse_leading(s: str) -> f64 {
+    let end: u64 = 0
+    let dot = false
+    while end < s.len() {
+        let c = s.byte(end)
+        if c == '.' && !dot { dot = true } else if !(std.text.is_ascii_digit(c) || (end == 0 && (c == '-' || c == '+'))) { break }
+        end += 1
+    }
+    if end == 0 { std.f64.NAN } else { parse_number(s[0..end].clone()) }
+}
+
+pub fn percent_encode(s: str, keep: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let b: [u8] = s
+    for c in b {
+        let plain = std.text.is_ascii_alnum(c)
+        if !plain && c < 128 {
+            for i in 0..keep.len() { if keep.byte(i) == c { plain = true } }
+        }
+        if plain { out.push_byte(c) } else {
+            out.push_byte('%')
+            out.push_hex(c.to_u64(), 2, .Upper)
+        }
+    }
+    out.into_str_lossy()
+}
+
+pub fn percent_decode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '%' && i + 2 < s.len() && std.text.is_ascii_hexdigit(s.byte(i + 1)) && std.text.is_ascii_hexdigit(s.byte(i + 2)) {
+            out.push_byte(hex_digit(s.byte(i + 1)) * 16 + hex_digit(s.byte(i + 2)))
+            i += 3
+        } else {
+            out.push_byte(c)
+            i += 1
+        }
+    }
+    out.into_str_lossy()
+}
+
+fn Vm.call_static(mut vm: Vm, n: Native, name: str, args: Vec<Value>) -> Value fails { Fault } {
+    let first = arg(args, 0)
+    match n {
+        .MathNs => vm.math(name, args)?
+        .ConsoleNs => {
+            let parts: Vec<str> = []
+            for x in args { parts.push(if (x is .Obj(_)) && !(vm.kind(x) is .Some(.Error)) { vm.json_text(x, "", 0)? } else { vm.text_of(x) }) }
+            vm.log.push(std.text.join(parts, " "))
+            .Undefined
+        }
+        .JsonNs => match name {
+            "stringify" => {
+                let indent = match arg(args, 2) {
+                    .Num(k) => std.text.repeat(" ", std.num.min(k.to_u64(), 10))
+                    .Str(s) => vm.a.text(s).to_owned()
+                    _ => ""
+                }
+                if first is .Undefined { return .Undefined }
+                vm.str(vm.json_text(first, indent, 0)?)
+            }
+            "parse" => vm.parse_json("JSON.parse", vm.text_of(first))?
+            _ => fail fault("JSON has no `$name` method", 0)
+        }
+        .ObjectNs => match name {
+            "keys" => {
+                let keys = vm.key_values(first)
+                vm.array(move keys)
+            }
+            "values" => {
+                let .Obj(id) = first else { return vm.array([]) }
+                vm.array(vm.objs[id.to_u64()].items.clone())
+            }
+            "entries" => {
+                let keys = vm.key_values(first)
+                let .Obj(id) = first else { return vm.array([]) }
+                let items = vm.objs[id.to_u64()].items.clone()
+                let out: Vec<Value> = []
+                for i in 0..keys.len() { out.push(vm.array([keys[i], items[i]])) }
+                vm.array(move out)
+            }
+            "fromEntries" => {
+                let o = vm.plain()
+                for pair in vm.iterate(first, 0)? {
+                    let kv = vm.items(pair)
+                    vm.put_str(o, vm.text_of(arg(kv, 0)), arg(kv, 1))
+                }
+                o
+            }
+            "assign" => {
+                for i in 1..args.len() { vm.assign_from(first, args[i]) }
+                first
+            }
+            "freeze" | "seal" => first
+            "groupBy" => {
+                let o = vm.plain()
+                let items = vm.iterate(first, 0)?
+                for i in 0..items.len() {
+                    let k = vm.text_of(vm.call(arg(args, 1), [items[i], .Num(i.to_f64())], .Undefined)?)
+                    let group = vm.prop(o, k)
+                    if group is .Undefined {
+                        group = vm.array([])
+                        vm.put_str(o, k, group)
+                    }
+                    if group is .Obj(id) { vm.objs[id.to_u64()].items.push(items[i]) }
+                }
+                o
+            }
+            "hasOwn" => .Bool(!(vm.prop(first, vm.text_of(arg(args, 1))) is .Undefined))
+            _ => fail fault("Object has no `$name` method", 0)
+        }
+        .ArrayNs => match name {
+            "isArray" => .Bool(vm.is_array(first))
+            "of" => vm.array(args.clone())
+            "from" => {
+                let items: Vec<Value> = []
+                let len = vm.prop(first, "length")
+                if !vm.is_array(first) && (len is .Num(k)) {
+                    if k < 0.0 || k > 1e7 { fail fault("a list cannot have ${num_text(k)} items", 0) }
+                    items = Vec.filled(k.to_u64(), Value.Undefined)
+                } else {
+                    items = vm.iterate(first, 0)?
+                }
+                let f = arg(args, 1)
+                if !(f is .Undefined) {
+                    for i in 0..items.len() { items[i] = vm.call(f, [items[i], .Num(i.to_f64())], .Undefined)? }
+                }
+                vm.array(move items)
+            }
+            _ => fail fault("Array has no `$name` method", 0)
+        }
+        .NumberNs => match name {
+            "isInteger" | "isSafeInteger" => .Bool(if first is .Num(x) { x.is_finite() && x == x.trunc() } else { false })
+            "isFinite" => .Bool(if first is .Num(x) { x.is_finite() } else { false })
+            "isNaN" => .Bool(if first is .Num(x) { x.is_nan() } else { false })
+            "parseInt" => vm.call_native(.ParseInt, args, .Undefined)?
+            "parseFloat" => vm.call_native(.ParseFloat, args, .Undefined)?
+            _ => fail fault("Number has no `$name` method", 0)
+        }
+        .StringNs => {
+            if name != "raw" && name != "fromCharCode" && name != "fromCodePoint" { fail fault("String has no `$name` method", 0) }
+            let s = ""
+            for x in args { std.text.push_scalar(mut s, vm.num_of(x).to_u32()) }
+            vm.str(move s)
+        }
+        .DateNs => match name {
+            "now" => .Num(vm.now_ms)
+            "parse" => .Num(parse_date_text(vm.text_of(first)))
+            "UTC" => {
+                let d = vm.construct(.DateNs, args)?
+                .Num(vm.num_of(d))
+            }
+            _ => fail fault("Date has no `$name` method", 0)
+        }
+        // Values are always settled, so waiting for a list of them gives the list.
+        .PromiseNs => match name {
+            "all" => {
+                let items = vm.iterate(first, 0)?
+                vm.array(move items)
+            }
+            "resolve" => first
+            _ => fail fault("Promise has no `$name` method", 0)
+        }
+        _ => fail fault("`$name` is not a function", 0)
+    }
+}
+
+fn Vm.math(mut vm: Vm, name: str, args: Vec<Value>) -> Value fails { Fault } {
+    let x = vm.num_of(arg(args, 0))
+    let r: f64 = match name {
+        "floor" => x.floor()
+        "ceil" => x.ceil()
+        // Halves round up, also below zero.
+        "round" => (x + 0.5).floor()
+        "trunc" => x.trunc()
+        "abs" => x.abs()
+        "sqrt" => x.sqrt()
+        "cbrt" => x.cbrt()
+        "sign" => if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { x }
+        "pow" => x.pow(vm.num_of(arg(args, 1)))
+        "sin" => x.sin()
+        "cos" => x.cos()
+        "tan" => x.tan()
+        "atan2" => std.f64.atan2(x, vm.num_of(arg(args, 1)))
+        "log" => x.ln()
+        "log2" => x.log2()
+        "log10" => x.log10()
+        "exp" => x.exp()
+        "min" | "max" => {
+            let best = if name == "min" { std.f64.INFINITY } else { std.f64.NEG_INFINITY }
+            for a in args {
+                let n = vm.num_of(a)
+                if n.is_nan() { return .Num(n) }
+                if (name == "min" && n < best) || (name == "max" && n > best) { best = n }
+            }
+            best
+        }
+        "random" => fail fault("Math.random would make every build different; pick a fixed value instead", 0)
+        _ => fail fault("Math has no `$name` function", 0)
+    }
+    .Num(r)
+}
+
+// JSON
+
+pub fn quote_json(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('"')
+    let b: [u8] = s
+    for c in b {
+        if c == '"' { out.push_str("\\\"") }
+        else if c == '\\' { out.push_str("\\\\") }
+        else if c == '\n' { out.push_str("\\n") }
+        else if c == '\r' { out.push_str("\\r") }
+        else if c == '\t' { out.push_str("\\t") }
+        else if c < 32 {
+            out.push_str("\\u00")
+            out.push_hex(c.to_u64(), 2, .Lower)
+        } else { out.push_byte(c) }
+    }
+    out.push_byte('"')
+    out.into_str_lossy()
+}
+
+pub fn Vm.json_text(vm: Vm, v: Value, indent: str, depth: u64) -> str fails { Fault } {
+    if depth > 100 { fail fault("this value contains itself, so it cannot become JSON", 0) }
+    match v {
+        .Undefined | .Null | .Native(_) => "null"
+        .Num(n) => if n.is_finite() { num_text(n) } else { "null" }
+        .Bool(_) => vm.text_of(v)
+        .Str(s) | .Html(s) => quote_json(vm.a.text(s))
+        .Obj(id) => {
+            let o = vm.objs[id.to_u64()]
+            if o.kind is .Date(ms) { return quote_json(iso_text(ms)) }
+            let list = o.kind is .Array
+            let parts: Vec<str> = []
+            for i in 0..o.items.len() {
+                let x = o.items[i]
+                if list {
+                    parts.push(vm.json_text(x, indent, depth + 1)?)
+                } else if i < o.keys.len() && !(x is .Undefined) && !vm.is_callable(x) {
+                    let line = quote_json(vm.a.text(o.keys[i]))
+                    line.push(if indent == "" { ":" } else { ": " })
+                    line.push(vm.json_text(x, indent, depth + 1)?)
+                    parts.push(move line)
+                }
+            }
+            let (open, close) = if list { ("[", "]") } else { ("{", "}") }
+            if indent == "" || parts.len() == 0 {
+                let body = std.text.join(parts, ",")
+                return "$open$body$close"
+            }
+            let inner = std.text.repeat(indent, depth + 1)
+            let outer = std.text.repeat(indent, depth)
+            let body = std.text.join(parts, ",\n$inner")
+            "$open\n$inner$body\n$outer$close"
+        }
+    }
+}
+
+/// JSON is a subset of the expressions this engine already reads.
+pub fn Vm.parse_json(mut vm: Vm, path: str, text: str) -> Value fails { Fault } {
+    let base = vm.a.add_source(path, text)
+    let p = Parser.new(std.mem.replace(mut vm.a, Ast.new()), text, base)
+    let r: Result<u32, Fault> = try {
+        p.advance()?
+        let e = p.assignment()?
+        if p.tok.kind != .Eof { fail p.error("unexpected ${p.shown()} after the JSON value", p.tok.at) }
+        e
+    }
+    vm.a = std.mem.replace(mut p.a, Ast.new())
+    match move r {
+        .Ok(e) => vm.eval(e, 0)?
+        .Err(e) => fail e
+    }
+}
+
+// Regular expressions
+
+pub fn Vm.new_regex(mut vm: Vm, body: str, flags: str, pos: u32) -> Value fails { Fault } {
+    let opts = regex.PcreOptions { case_insensitive: flags.contains("i"), multi_line: flags.contains("m"), dot_all: flags.contains("s") }
+    let m = regex.compile_pcre_with(body, opts) catch { regex.Refused { .. } => fail fault("`/$body/` is not a regular expression this engine can run", pos) }
+    let id = vm.regexes.len().to_u32()
+    vm.regexes.push(move m)
+    vm.new_obj(.Regex(id, flags.contains("g")), [], [])
+}
+
+/// Every match in `s`, each as its groups; the first group is the whole match.
+fn Vm.matches(vm: Vm, re: u32, s: str, all: bool) -> Vec<Vec<Option<(u64, u64)>>> {
+    let out: Vec<Vec<Option<(u64, u64)>>> = []
+    let at: u64 = 0
+    while at <= s.len() {
+        let .Some(caps) = vm.regexes[re.to_u64()].captures_at(s, at) else { break }
+        let groups: Vec<Option<(u64, u64)>> = []
+        for c in caps { groups.push(if c is .Some(sp) { .Some((sp.lo, sp.hi)) } else { .None }) }
+        let .Some(whole) = groups[0] else { break }
+        out.push(move groups)
+        if !all { break }
+        at = whole.1
+        if whole.1 == whole.0 {
+            at += 1
+            while at < s.len() && !s.is_char_boundary(at) { at += 1 }
+        }
+    }
+    out
+}
+
+fn Vm.match_value(mut vm: Vm, s: str, groups: Vec<Option<(u64, u64)>>) -> Value {
+    let items: Vec<Value> = []
+    for g in groups { items.push(if g is .Some(sp) { vm.str(s[sp.0..sp.1].clone()) } else { .Undefined }) }
+    vm.array(move items)
+}
+
+fn Vm.regex_match(mut vm: Vm, re: u32, global: bool, s: str, all: bool) -> Value {
+    let found = vm.matches(re, s, global || all)
+    if found.len() == 0 && !all { return .Null }
+    if !global && !all { return vm.match_value(s, found[0]) }
+    let out: Vec<Value> = []
+    for m in found {
+        if all { out.push(vm.match_value(s, m)) } else if m[0] is .Some(sp) { out.push(vm.str(s[sp.0..sp.1].clone())) }
+    }
+    vm.array(move out)
+}
+
+fn Vm.regex_method(mut vm: Vm, re: u32, global: bool, name: str, args: Vec<Value>) -> Value fails { Fault } {
+    let s = vm.text_of(arg(args, 0))
+    match name {
+        "test" => .Bool(vm.regexes[re.to_u64()].is_match(s))
+        "exec" => vm.regex_match(re, false, s, false)
+        _ => fail fault("regular expressions have no `$name` method", 0)
+    }
+}
+
+fn Vm.regex_split(mut vm: Vm, re: u32, s: str) -> Value {
+    let parts: Vec<str> = []
+    let from: u64 = 0
+    for m in vm.matches(re, s, true) {
+        if m[0] is .Some(sp) {
+            if sp.1 == sp.0 && (sp.0 == 0 || sp.0 >= s.len()) { continue }
+            parts.push(s[from..sp.0].clone())
+            from = sp.1
+        }
+    }
+    parts.push(s[from..s.len()].clone())
+    vm.texts(parts)
+}
+
+/// Fills `$1`, `$&` and `$$` in replacement text.
+fn expand(template: str, s: str, groups: Vec<Option<(u64, u64)>>, mut out: str) {
+    let i: u64 = 0
+    let from: u64 = 0
+    while i + 1 < template.len() {
+        if template.byte(i) != '$' {
+            i += 1
+            continue
+        }
+        let c = template.byte(i + 1)
+        let group: Option<u64> = if c == '&' { .Some(0) } else if std.text.is_ascii_digit(c) { .Some((c - '0').to_u64()) } else { .None }
+        if c != '$' && (group is .None) {
+            i += 1
+            continue
+        }
+        out.push(template[from..i])
+        if group is .Some(g) {
+            if g < groups.len() { if groups[g] is .Some(sp) { out.push(s[sp.0..sp.1]) } }
+        } else {
+            out.push("$$")
+        }
+        i += 2
+        from = i
+    }
+    out.push(template[from..template.len()])
+}
+
+fn Vm.replace(mut vm: Vm, s: str, what: Value, with: Value, every: bool) -> Value fails { Fault } {
+    let spans: Vec<Vec<Option<(u64, u64)>>> = []
+    if vm.kind(what) is .Some(.Regex(re, global)) {
+        spans = vm.matches(re, s, global || every)
+    } else {
+        let needle = vm.text_of(what)
+        let at: u64 = 0
+        while find_text(s, needle, at) is .Some(i) {
+            spans.push([.Some((i, i + needle.len()))])
+            at = i + needle.len()
+            if !every || needle == "" { break }
+        }
+    }
+    let template = if vm.is_callable(with) { "" } else { vm.text_of(with) }
+    let out = ""
+    let from: u64 = 0
+    for m in spans {
+        let .Some(whole) = m[0] else { continue }
+        out.push(s[from..whole.0])
+        if vm.is_callable(with) {
+            let args = vm.items(vm.match_value(s, m))
+            let r = vm.call(with, args, .Undefined)?
+            out.push(vm.text_of(r))
+        } else {
+            expand(template, s, m, mut out)
+        }
+        from = whole.1
+    }
+    out.push(s[from..s.len()])
+    vm.str(move out)
+}

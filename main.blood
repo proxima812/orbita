@@ -1,0 +1,114 @@
+/// The command line: `orbita new`, `orbita dev` and `orbita build`.
+namespace orbita
+
+const HELP: str = "orbita $VERSION - a static site engine written in Blood
+
+Usage:
+  orbita new <folder>        Create a small site to start from
+  orbita dev [folder]        Preview the site and reload it on every change
+  orbita build [folder]      Write the finished site to dist/
+
+Options:
+  --port <number>            Port for `dev` (4321 by default)
+  -h, --help                 Show this help
+  -v, --version              Show the version
+"
+
+struct Args { command: str = "", folder: str = ".", port: u16 = 4321, problem: str = "" }
+
+fn read_args(words: Vec<str>) -> Args {
+    let a = Args {}
+    let i: u64 = 0
+    let plain: Vec<str> = []
+    while i < words.len() {
+        match words[i] {
+            "-h" | "--help" => a.command = "help"
+            "-v" | "--version" => a.command = "version"
+            "--port" => {
+                i += 1
+                let n = if i < words.len() { std.num.parse_u64(words[i]) ?? 0 } else { 0 }
+                if n == 0 || n > 65535 { a.problem = "--port needs a number from 1 to 65535" } else { a.port = n.to_u16() }
+            }
+            w => if w.starts_with("-") { a.problem = "unknown option $w" } else { plain.push(w.clone()) }
+        }
+        i += 1
+    }
+    if a.command == "" { a.command = if plain.len() > 0 { plain[0].clone() } else { "help" } }
+    if plain.len() > 1 { a.folder = plain[1].replace("\\", "/") }
+    if plain.len() > 2 { a.problem = "unexpected argument ${plain[2]}" }
+    if a.command == "new" && plain.len() < 2 { a.problem = "`orbita new` needs the name of a folder" }
+    a
+}
+
+fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
+
+fn run_build(folder: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let started = std.time.Timer.start()
+    let r: Result<Report, Failure> = try {
+        let site = read_config(folder, false)?
+        build(move site)?
+    }
+    match move r {
+        .Ok(report) => {
+            for line in report.log { say("  console: $line") }
+            for p in report.pages { say("  $p") }
+            say("\n${report.pages.len()} pages, ${report.files} files, ${(report.bytes + 1023) / 1024} KB in ${started.elapsed_ms()} ms")
+            0
+        }
+        .Err(e) => {
+            say("error: ${std.text.show(e)}")
+            1
+        }
+    }
+}
+
+fn run_dev(folder: str, port: u16) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Poll } {
+    if find_routes(folder).len() == 0 {
+        say("error: there are no pages in `$folder/src/pages`")
+        return 1
+    }
+    say("orbita $VERSION\n\n  http://localhost:$port\n\nPress Ctrl+C to stop.\n")
+    provide { Preview(folder.clone()) } {
+        http.serve(port) catch {
+            std.sys.IoError { .. } => {
+                say("error: cannot listen on port $port; is it in use? Try --port ${if port == 65535 { 4321 } else { port + 1 }}")
+                return 1
+            }
+            _ => return 1
+        }
+    }
+    0
+}
+
+fn run_new(folder: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let made = write_starter(folder) catch {
+        Failure { msg, .. } => {
+            say("error: $msg")
+            return 1
+        }
+    }
+    for f in made { say("  $folder/$f") }
+    say("\nNext:\n  orbita dev $folder")
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let a = read_args(std.os.args())
+        if a.problem != "" {
+            say("error: ${a.problem}\n\n$HELP")
+            return 2
+        }
+        match a.command {
+            "help" => { say(HELP); 0 }
+            "version" => { say("orbita $VERSION"); 0 }
+            "new" => run_new(a.folder)
+            "dev" => run_dev(a.folder, a.port)
+            "build" => run_build(a.folder)
+            other => {
+                say("error: unknown command `$other`\n\n$HELP")
+                2
+            }
+        }
+    }
+}

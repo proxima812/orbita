@@ -1,0 +1,251 @@
+/// Calendar arithmetic and date text. Everything is in UTC, so a build gives the same pages on
+/// every machine.
+namespace orbita
+
+const DAY_MS: f64 = 86_400_000.0
+
+@derive(Copy)
+pub struct Civil { pub year: i64, pub month: i64, pub day: i64, pub hour: i64, pub minute: i64, pub second: i64, pub ms: i64, pub weekday: i64 }
+
+/// Days since 1970-01-01 for a proleptic Gregorian date; `month` counts from 1 and may overflow.
+fn days_of(year: i64, month: i64, day: i64) -> i64 {
+    let m0 = month - 1
+    let y = year + floor_div(m0, 12)
+    let m = m0 - floor_div(m0, 12) * 12 + 1
+    let shifted = if m <= 2 { y - 1 } else { y }
+    let era = floor_div(shifted, 400)
+    let yoe = shifted - era * 400
+    let mp = (m + 9) % 12
+    let doy = (153 * mp + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b != 0 && (a < 0) != (b < 0) { q - 1 } else { q }
+}
+
+pub fn civil(ms: f64) -> Civil {
+    let total = ms.floor().to_i64()
+    let days = floor_div(total, 86_400_000)
+    let rest = total - days * 86_400_000
+    let z = days + 719468
+    let era = floor_div(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400
+    let weekday = days + 4 - floor_div(days + 4, 7) * 7
+    Civil {
+        year: if month <= 2 { year + 1 } else { year }, month, day,
+        hour: rest / 3_600_000, minute: rest / 60_000 % 60, second: rest / 1000 % 60, ms: rest % 1000, weekday,
+    }
+}
+
+pub fn from_civil(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64, ms: i64) -> f64 {
+    days_of(year, month, day).to_f64() * DAY_MS + (hour * 3_600_000 + minute * 60_000 + second * 1000 + ms).to_f64()
+}
+
+fn pad(mut s: str, n: i64, width: u64) { std.text.push_u64_pad_start(mut s, std.num.max(n, 0).to_u64(), width, std.text.Char(48)) }
+
+/// `2026-12-31T00:00:00.000Z`
+pub fn iso_text(ms: f64) -> str {
+    let c = civil(ms)
+    let s = ""
+    pad(mut s, c.year, 4)
+    s.push("-")
+    pad(mut s, c.month, 2)
+    s.push("-")
+    pad(mut s, c.day, 2)
+    s.push("T")
+    pad(mut s, c.hour, 2)
+    s.push(":")
+    pad(mut s, c.minute, 2)
+    s.push(":")
+    pad(mut s, c.second, 2)
+    s.push(".")
+    pad(mut s, c.ms, 3)
+    s.push("Z")
+    s
+}
+
+const MONTHS_EN: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const DAYS_EN: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const MONTHS_RU: [str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+const MONTHS_RU_ALONE: [str; 12] = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"]
+const MONTHS_RU_SHORT: [str; 12] = ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."]
+const DAYS_RU: [str; 7] = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"]
+const DAYS_RU_SHORT: [str; 7] = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"]
+
+/// `Thu, 31 Dec 2026 00:00:00 GMT`, the form RSS and `toUTCString` use.
+pub fn utc_text(ms: f64) -> str {
+    let c = civil(ms)
+    let s = DAYS_EN[c.weekday.to_u64()][0..3].clone()
+    s.push(", ")
+    pad(mut s, c.day, 2)
+    s.push(" ")
+    s.push(MONTHS_EN[c.month.to_u64() - 1][0..3])
+    s.push(" ")
+    pad(mut s, c.year, 4)
+    s.push(" ")
+    pad(mut s, c.hour, 2)
+    s.push(":")
+    pad(mut s, c.minute, 2)
+    s.push(":")
+    pad(mut s, c.second, 2)
+    s.push(" GMT")
+    s
+}
+
+/// What `String(date)` gives.
+pub fn date_text(ms: f64) -> str { if ms.is_nan() { "Invalid Date" } else { utc_text(ms) } }
+
+/// The parts `toLocaleDateString` was asked for; an empty string leaves a part out.
+pub struct DateStyle {
+    pub weekday: str = ""
+    pub year: str = ""
+    pub month: str = ""
+    pub day: str = ""
+}
+
+/// Formats a date for English and Russian readers; other languages get the English form.
+pub fn locale_date(ms: f64, locale: str, style: DateStyle) -> str {
+    if ms.is_nan() { return "Invalid Date" }
+    let c = civil(ms)
+    let ru = locale.starts_with("ru")
+    let british = locale == "en-GB" || locale == "en-gb"
+    let bare = style.weekday == "" && style.year == "" && style.month == "" && style.day == ""
+    let month = if bare { "numeric" } else { style.month.clone() }
+    let day_text = ""
+    if bare || style.day != "" {
+        let width: u64 = if style.day == "2-digit" || (bare && (ru || british)) { 2 } else { 1 }
+        pad(mut day_text, c.day, width)
+    }
+    let year_text = ""
+    if bare || style.year != "" {
+        if style.year == "2-digit" { pad(mut year_text, c.year % 100, 2) } else { pad(mut year_text, c.year, 4) }
+    }
+    let m = c.month.to_u64() - 1
+    let w = c.weekday.to_u64()
+    let week = ""
+    if style.weekday != "" {
+        let short = style.weekday != "long"
+        week = if ru { if short { DAYS_RU_SHORT[w].clone() } else { DAYS_RU[w].clone() } } else if short { DAYS_EN[w][0..3].clone() } else { DAYS_EN[w].clone() }
+    }
+    if month == "numeric" || month == "2-digit" {
+        let month_text = ""
+        let width: u64 = if month == "2-digit" || (bare && (ru || british)) { 2 } else { 1 }
+        pad(mut month_text, c.month, width)
+        let order: Vec<str> = if ru || british { [day_text.clone(), month_text.clone(), year_text.clone()] } else { [month_text.clone(), day_text.clone(), year_text.clone()] }
+        let s = std.text.join(order.filter { x => x != "" }, if ru { "." } else { "/" })
+        return if week == "" { s } else { "$week, $s" }
+    }
+    let name = ""
+    if month != "" {
+        let short = month != "long"
+        name = if ru {
+            if short { MONTHS_RU_SHORT[m].clone() } else if day_text == "" { MONTHS_RU_ALONE[m].clone() } else { MONTHS_RU[m].clone() }
+        } else if short { MONTHS_EN[m][0..3].clone() } else { MONTHS_EN[m].clone() }
+    }
+    let s = ""
+    if ru || british {
+        let parts: Vec<str> = [day_text, name, year_text]
+        s = std.text.join(parts.filter { x => x != "" }, " ")
+        if ru && year_text_shown(style, bare) && s != "" { s.push(" г.") }
+    } else {
+        let parts: Vec<str> = [name, day_text.clone()]
+        s = std.text.join(parts.filter { x => x != "" }, " ")
+        if year_text != "" {
+            if s != "" { s.push(if day_text == "" { " " } else { ", " }) }
+            s.push(year_text)
+        }
+    }
+    if week != "" && s != "" { "$week, $s" } else if week != "" { week } else { s }
+}
+
+fn year_text_shown(style: DateStyle, bare: bool) -> bool { !bare && style.year != "" && style.month != "" }
+
+/// Reads ISO dates (`2026-12-31`, with an optional time and zone) and the written forms people
+/// use in frontmatter (`Dec 31 2026`, `31 December 2026`). `NaN` when it is neither.
+pub fn parse_date_text(text: str) -> f64 {
+    let s = text.trim()
+    let words: Vec<str> = []
+    let word = ""
+    let b: [u8] = s
+    // Runs of digits and runs of letters; everything else only separates them.
+    for i in 0..b.len() {
+        let c = b[i]
+        let digit = std.text.is_ascii_digit(c)
+        if !digit && !std.text.is_ascii_alpha(c) {
+            if word != "" { words.push(std.mem.take(mut word)) }
+            continue
+        }
+        if word != "" && std.text.is_ascii_digit(word.byte(0)) != digit { words.push(std.mem.take(mut word)) }
+        word.push_byte(c)
+    }
+    if word != "" { words.push(move word) }
+    if words.len() == 0 { return std.f64.NAN }
+    let nums: Vec<i64> = []
+    let month: i64 = 0
+    let pm = false
+    let am = false
+    for w in words {
+        if std.text.is_ascii_digit(w.byte(0)) {
+            if w.len() > 9 { return std.f64.NAN }
+            nums.push(std.num.parse_i64(w) ?? 0)
+            continue
+        }
+        let lower = std.text.ascii_lower_str(w)
+        if lower == "pm" { pm = true }
+        if lower == "am" { am = true }
+        if w.len() < 3 || month != 0 { continue }
+        for m in 0..12u64 {
+            if std.text.eq_ignore_ascii_case(MONTHS_EN[m][0..3], w[0..3]) { month = m.to_i64() + 1 }
+        }
+    }
+    let year: i64 = 0
+    let day: i64 = 1
+    let rest: u64 = 0
+    if month != 0 {
+        if nums.len() < 2 { return std.f64.NAN }
+        if nums[0] > 31 { year = nums[0]; day = nums[1] } else { day = nums[0]; year = nums[1] }
+        rest = 2
+    } else if words[0].len() == 4 && std.text.is_ascii_digit(words[0].byte(0)) {
+        year = nums[0]
+        month = nums.get_cloned(1) ?? 1
+        day = nums.get_cloned(2) ?? 1
+        rest = 3
+    } else if s.contains("/") && nums.len() >= 3 {
+        month = nums[0]
+        day = nums[1]
+        year = nums[2]
+        rest = 3
+    } else {
+        return std.f64.NAN
+    }
+    if month < 1 || month > 12 || day < 1 || day > 31 { return std.f64.NAN }
+    let hour = nums.get_cloned(rest) ?? 0
+    let minute = nums.get_cloned(rest + 1) ?? 0
+    let second = nums.get_cloned(rest + 2) ?? 0
+    if pm && hour < 12 { hour += 12 }
+    if am && hour == 12 { hour = 0 }
+    let ms = from_civil(year, month, day, hour, minute, second, 0)
+    // A zone such as `+03:00` follows the time of an ISO date.
+    if s.len() > 19 && s.byte(10) == 'T' {
+        let tail = s.len() - 6
+        let sign = s.byte(tail)
+        let ascii = true
+        for i in tail..s.len() { if s.byte(i) >= 128 { ascii = false } }
+        if ascii && (sign == '+' || sign == '-') {
+            let h = std.num.parse_i64(s[tail + 1..tail + 3].clone()) ?? 0
+            let m = std.num.parse_i64(s[tail + 4..tail + 6].clone()) ?? 0
+            let shift = ((h * 60 + m) * 60_000).to_f64()
+            return if sign == '+' { ms - shift } else { ms + shift }
+        }
+    }
+    ms
+}

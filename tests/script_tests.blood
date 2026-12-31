@@ -1,0 +1,111 @@
+/// The script interpreter: what frontmatter code evaluates to.
+namespace orbita
+
+/// The value of `r` after running `src`, as JSON.
+fn eval_js(src: str) -> str {
+    let vm = Vm.new(Config {})
+    vm.max_steps = 200_000
+    let r: Result<str, Fault> = try {
+        let p = parse_module(mut vm.a, "test.js", src)?
+        let scope = vm.push_scope(0)
+        let _ = vm.run_all(p.script, scope)?
+        let name = vm.a.intern("r")
+        let v = vm.lookup(scope, name) ?? Value.Undefined
+        vm.json_text(v, "", 0)?
+    }
+    match move r {
+        .Ok(s) => s
+        .Err(e) => "! ${e.msg}"
+    }
+}
+
+test "arithmetic and operators" {
+    assert eval_js("const r = 1 + 2 * 3 ** 2 % 5") == "4"
+    assert eval_js("const r = [7 / 2, -7 % 3, 1 << 4, ~5, 5 & 3, 5 | 3, 5 ^ 3]") == "[3.5,-1,16,-6,1,7,6]"
+    assert eval_js("const r = ['1' + 2, 1 + '2', '3' * '4', null ?? 'x', 0 || 'y', 0 ?? 'z']") == r#"["12","12",12,"x","y",0]"#
+    assert eval_js("const r = [1 === 1, '1' === 1, '1' == 1, null == undefined, NaN === NaN]") == "[true,false,true,true,false]"
+    assert eval_js("let r = 5; r += 2; r *= 3; r--; r") == "20"
+    assert eval_js("const r = 0.1 + 0.2") == "0.30000000000000004"
+    assert eval_js("const r = typeof missing + typeof 1 + typeof 'a' + typeof (() => 1)") == "\"undefinednumberstringfunction\""
+}
+
+test "functions, closures and recursion" {
+    assert eval_js("const add = (a, b = 10) => a + b; const r = [add(1), add(1, 2)]") == "[11,3]"
+    assert eval_js("function fib(n) { if (n < 2) return n; return fib(n - 1) + fib(n - 2) } const r = fib(15)") == "610"
+    assert eval_js("function make() { let n = 0; return () => ++n } const c = make(); c(); c(); const r = c()") == "3"
+    assert eval_js("const fs = []; for (let i = 0; i < 3; i++) fs.push(() => i); const r = fs.map(f => f())") == "[0,1,2]"
+    assert eval_js("const f = (...xs) => xs.length; const r = f(1, ...[2, 3], 4)") == "4"
+    assert eval_js("const r = later(2); function later(x) { return x * 2 }") == "4"
+    assert eval_js("const f = () => f(); const r = f()") == "! functions call each other too deeply"
+}
+
+test "destructuring and spread" {
+    assert eval_js("const { a, b: { c = 5 } = {}, ...rest } = { a: 1, x: 2, y: 3 }; const r = [a, c, rest]") == r#"[1,5,{"x":2,"y":3}]"#
+    assert eval_js("let [p, , q = 9, ...t] = [1, 2, undefined, 4, 5]; [p, q] = [q, p]; const r = [p, q, t]") == "[9,1,[4,5]]"
+    assert eval_js("const o = { a: 1, b: 2 }; const k = 'z'; const r = { ...o, b: 3, [k + 1]: 4, o }") == r#"{"a":1,"b":3,"z1":4,"o":{"a":1,"b":2}}"#
+}
+
+test "control flow" {
+    assert eval_js("let r = 0; for (const x of [1, 2, 3, 4]) { if (x === 2) continue; if (x === 4) break; r += x }") == "4"
+    assert eval_js("let r = ''; for (const k in { a: 1, b: 2 }) r += k") == "\"ab\""
+    assert eval_js("let r = 0; while (true) { if (++r > 4) break }") == "5"
+    assert eval_js("const f = x => { switch (x) { case 1: case 2: return 'low'; default: return 'high' } }; const r = [f(1), f(2), f(3)]") == r#"["low","low","high"]"#
+    assert eval_js("let r; try { throw new Error('no') } catch (e) { r = e.message } finally { r += '!' }") == "\"no!\""
+}
+
+test "optional chaining" {
+    assert eval_js("const o = { a: { b: 1 } }; const r = [o?.a?.b, o.x?.b.c.d ?? 'none', o.f?.(1) ?? 'nofn']") == r#"[1,"none","nofn"]"#
+    assert eval_js("const o = null; const r = o.a") == "! cannot read `a` of null"
+}
+
+test "text methods" {
+    assert eval_js("const r = 'Hello, Мир'.toUpperCase()") == "\"HELLO, МИР\""
+    assert eval_js("const r = ['Привет'.length, 'Привет'.slice(1, 3), 'Привет'.at(-1), 'Привет'.indexOf('в')]") == r#"[6,"ри","т",3]"#
+    assert eval_js("const r = ' a-b-c '.trim().split('-').join('+')") == "\"a+b+c\""
+    assert eval_js("const r = ['5'.padStart(3, '0'), 'ab'.repeat(2), 'a.b.c'.replace('.', '-'), 'a.b.c'.replaceAll('.', '-')]") == r#"["005","abab","a-b.c","a-b-c"]"#
+    assert eval_js("const r = 'x1y22'.replace(/(\\d+)/g, '<$$1>')") == "\"x<1>y<22>\""
+    assert eval_js("const r = 'big red dog'.replace(/\\b\\w/g, c => c.toUpperCase())") == "\"Big Red Dog\""
+    assert eval_js("const r = ['a1b2'.match(/\\d/g), /^a/.test('abc'), 'none'.match(/x/)]") == r#"[["1","2"],true,null]"#
+    assert eval_js("const n = 3; const r = `n is $${n > 2 ? `big $${n}` : 'small'}!`") == "\"n is big 3!\""
+}
+
+test "list methods" {
+    assert eval_js("const r = [3, 1, 2].sort((a, b) => b - a)") == "[3,2,1]"
+    assert eval_js("const r = [10, 9, 1].sort()") == "[1,10,9]"
+    assert eval_js("const r = [1, 2, 3, 4].filter(x => x % 2 === 0).map(x => x * x).reduce((a, b) => a + b, 0)") == "20"
+    assert eval_js("const a = [1, 2, 3, 4, 5]; const cut = a.splice(1, 2, 'x'); const r = [a, cut]") == r#"[[1,"x",4,5],[2,3]]"#
+    assert eval_js("const r = [[1, [2]], [3]].flat()") == "[1,[2],3]"
+    assert eval_js("const r = Array.from({ length: 3 }, (_, i) => i + 1)") == "[1,2,3]"
+    assert eval_js("const r = [...new Set([1, 1, 2])].concat([[3]], 4)") == "[1,2,[3],4]"
+    assert eval_js("const r = [[1, 2].find(x => x > 1), [1].find(x => x > 1) ?? null, [1, 2].some(x => x > 1), [].every(x => x)]") == "[2,null,true,true]"
+}
+
+test "objects, maps and JSON" {
+    assert eval_js("const r = Object.entries({ a: 1, b: 2 }).map(([k, v]) => k + v)") == r#"["a1","b2"]"#
+    assert eval_js("const m = new Map([['a', 1]]); m.set('b', 2); const r = [m.get('b'), m.size, [...m.keys()], m.has('z')]") == r#"[2,2,["a","b"],false]"#
+    assert eval_js("const r = JSON.parse('{\"a\": [1, -2.5e1, true, null, \"\\\\n\"]}')") == r#"{"a":[1,-25,true,null,"\n"]}"#
+    assert eval_js("const r = JSON.stringify({ a: [1, { b: 2 }] }, null, 2)") == r#""{\n  \"a\": [\n    1,\n    {\n      \"b\": 2\n    }\n  ]\n}""#
+    assert eval_js("const r = Object.groupBy([1, 2, 3], x => x % 2 ? 'odd' : 'even')") == r#"{"odd":[1,3],"even":[2]}"#
+}
+
+test "dates" {
+    assert eval_js("const r = new Date('2024-02-29').toISOString()") == "\"2024-02-29T00:00:00.000Z\""
+    assert eval_js("const r = new Date('2024-02-29').toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })") == "\"February 29, 2024\""
+    assert eval_js("const r = new Date('2024-02-29').toLocaleDateString('ru-RU', { year: 'numeric', month: 'long', day: 'numeric' })") == "\"29 февраля 2024 г.\""
+    assert eval_js("const r = new Date('2024-03-01') - new Date('2024-02-28')") == "172800000"
+    assert eval_js("const r = new Date(2024, 0, 31, 12).getTime()") == "1706702400000"
+}
+
+test "types are skipped" {
+    assert eval_js("interface P { a: string; b?: number }\ntype T = P | null;\nconst f = (x: number, y?: string): string => `$${x}`; const r: string = f(1 as number)!") == "\"1\""
+    assert eval_js("import type { X } from './x';\nconst a: Array<{ n: number }> = [{ n: 1 }]; const r = (a as any[]).map((i: { n: number }) => i.n) satisfies number[]") == "[1]"
+    assert eval_js("function id<T>(x: T): T { return x }\nenum0();\nfunction enum0(): void {}\nconst r = id<number>(3)") == "3"
+}
+
+test "mistakes are explained" {
+    assert eval_js("const r = missing + 1") == "! `missing` is not defined"
+    assert eval_js("const a = 1; a = 2") == "! `a` is a constant and cannot be reassigned"
+    assert eval_js("const r = [].nope()") == "! lists have no `nope` method"
+    assert eval_js("const r = 1 +") .starts_with("!")
+    assert eval_js("while (true) {}") == "! this page runs for too long; is there an endless loop?"
+}

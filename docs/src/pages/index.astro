@@ -1,0 +1,84 @@
+---
+import { getCollection } from "astro:content";
+import { Code } from "astro:components";
+import Base from "../layouts/Base.astro";
+import Orbits from "../components/Orbits.astro";
+import Greeting from "../components/Greeting.astro";
+import source from "../components/Greeting.astro?raw";
+import { link } from "../lib/site";
+
+const guide = (await getCollection("guide")).sort((a, b) => a.data.order - b.data.order);
+---
+<Base title="Orbita, a static site engine written in Blood">
+  <main>
+    <section class="intro">
+      <div>
+        <h1>Sites from components, in one small program</h1>
+        <p>
+          Orbita reads <code>.astro</code>-style files, runs the script at the top of each one while it builds,
+          and writes plain HTML. There is no Node.js and nothing to install beside it.
+        </p>
+        <p><a href={link("/guide/start/")}>Start with the guide</a></p>
+      </div>
+      <Orbits count={guide.length} />
+    </section>
+
+    <section class="pair">
+      <div>
+        <h2>You write</h2>
+        <Code code={source} lang="astro" />
+      </div>
+      <div>
+        <h2>The visitor gets</h2>
+        <div class="result"><Greeting name="Valentina" /></div>
+        <p>
+          The component you see in the code rendered that paragraph. Its red reaches only its own
+          paragraph, and the page carries no script for it.
+        </p>
+      </div>
+    </section>
+
+    <section class="island">
+      <h2>Script only where you ask for it</h2>
+      <p>This counter is an island. Its module is fetched when it scrolls into view.</p>
+      <div client:visible client:module={link("/islands/counter.js")} client:props={{ start: 0 }}>
+        <button type="button" disabled>Loading</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>In the guide</h2>
+      <ol>
+        {guide.map((page) => (
+          <li>
+            <a href={link(`/guide/${page.id}/`)}>{page.data.title}</a>
+            <span>{page.data.summary}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  </main>
+</Base>
+
+<style>
+  main { max-width: 72rem; margin: 0 auto; padding: 1rem 1.5rem 6rem; }
+  section { margin-top: 5rem; }
+  .intro { display: grid; grid-template-columns: 1.2fr 1fr; align-items: center; gap: 3rem; margin-top: 1rem; }
+  h1 { font-size: clamp(2.25rem, 5.5vw, 4rem); margin: 0 0 1.25rem; }
+  .intro p { max-width: 34rem; font-size: 1.1875rem; }
+  h2 { font-size: 1.5rem; margin: 0 0 1rem; }
+  .pair { display: grid; grid-template-columns: 1.2fr 1fr; gap: 2.5rem; }
+  .pair > div { min-width: 0; }
+  .pair p { max-width: 32rem; color: var(--soft); }
+  .result { background: white; border: 1px solid var(--line); border-radius: 10px; padding: 0.5rem 1.25rem; }
+  .island button { font: inherit; padding: 0.6rem 1.1rem; border: 0; border-radius: 8px; background: var(--ink); color: white; cursor: pointer; }
+  .island button:disabled { opacity: 0.6; cursor: default; }
+  ol { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  li { display: grid; grid-template-columns: 16rem 1fr; gap: 0.25rem 2rem; padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
+  li a { font-weight: 600; }
+  li span { color: var(--soft); }
+  @media (max-width: 48rem) {
+    .intro, .pair, li { grid-template-columns: 1fr; }
+    .intro svg { max-width: 18rem; }
+  }
+</style>

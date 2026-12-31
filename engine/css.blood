@@ -1,0 +1,195 @@
+/// Keeps a component's styles to itself: every selector gains an attribute that only the
+/// component's own elements carry.
+namespace orbita
+
+/// Rewrites `css` so its rules match only elements with the attribute `attr`. Comments go away.
+pub fn scope_css(css: str, attr: str) -> str {
+    let s = strip_comments(css)
+    let out = std.bytes.Bytes.new()
+    scope_rules(s, 0, s.len(), attr, mut out)
+    out.into_str_lossy()
+}
+
+/// Removes comments and surrounding blanks.
+pub fn strip_comments(css: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < css.len() {
+        let c = css.byte(i)
+        if c == '/' && i + 1 < css.len() && css.byte(i + 1) == '*' {
+            i = (find_text(css, "*/", i + 2) ?? css.len()) + 2
+        } else if c == '"' || c == '\'' {
+            let end = skip_quoted(css, i)
+            out.push_str(css[i..end])
+            i = end
+        } else {
+            out.push_byte(c)
+            i += 1
+        }
+    }
+    out.into_str_lossy().trim()
+}
+
+/// The byte after the quoted text that starts at `i`.
+fn skip_quoted(s: str, i: u64) -> u64 {
+    let quote = s.byte(i)
+    let k = i + 1
+    while k < s.len() {
+        if s.byte(k) == '\\' { k += 2; continue }
+        if s.byte(k) == quote { return k + 1 }
+        k += 1
+    }
+    s.len()
+}
+
+/// The first `{`, `;` or `}` at or after `i` that is not inside quotes or parentheses.
+fn next_stop(s: str, i: u64, end: u64) -> u64 {
+    let k = i
+    let depth: u64 = 0
+    while k < end {
+        let c = s.byte(k)
+        if c == '"' || c == '\'' { k = skip_quoted(s, k); continue }
+        if c == '(' { depth += 1 }
+        if c == ')' && depth > 0 { depth -= 1 }
+        if depth == 0 && (c == '{' || c == ';' || c == '}') { return k }
+        k += 1
+    }
+    end
+}
+
+/// The `}` that closes the block whose first byte is `i`.
+fn block_end(s: str, i: u64, end: u64) -> u64 {
+    let k = i
+    let depth: u64 = 0
+    while k < end {
+        let c = s.byte(k)
+        if c == '"' || c == '\'' { k = skip_quoted(s, k); continue }
+        if c == '{' { depth += 1 }
+        if c == '}' {
+            if depth == 0 { return k }
+            depth -= 1
+        }
+        k += 1
+    }
+    end
+}
+
+fn scope_rules(s: str, from: u64, to: u64, attr: str, mut out: std.bytes.Bytes) {
+    let i = from
+    while i < to {
+        let stop = next_stop(s, i, to)
+        let head = s[i..stop].clone()
+        if stop >= to || s.byte(stop) != '{' {
+            // `@import ...;`, `@charset ...;` or a stray brace.
+            out.push_str(head)
+            if stop < to { out.push_byte(s.byte(stop)) }
+            i = stop + 1
+            continue
+        }
+        let end = block_end(s, stop + 1, to)
+        let name = head.trim()
+        if name.starts_with("@") {
+            out.push_str(head)
+            out.push_byte('{')
+            if holds_rules(name) { scope_rules(s, stop + 1, end, attr, mut out) } else { out.push_str(s[stop + 1..end]) }
+        } else {
+            out.push_str(scope_selectors(head, attr))
+            out.push_byte('{')
+            out.push_str(s[stop + 1..end])
+        }
+        out.push_byte('}')
+        i = end + 1
+    }
+}
+
+/// Whether an at-rule contains ordinary rules (unlike `@keyframes` or `@font-face`).
+fn holds_rules(head: str) -> bool {
+    for name in ["@media", "@supports", "@container", "@layer", "@scope", "@starting-style"] {
+        if head.starts_with(name) { return true }
+    }
+    false
+}
+
+/// Scopes every selector of a comma-separated list.
+pub fn scope_selectors(list: str, attr: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < list.len() {
+        let c = list.byte(i)
+        if is_space(c) || c == ',' || c == '>' || c == '+' || c == '~' {
+            out.push_byte(c)
+            i += 1
+            continue
+        }
+        let end = compound_end(list, i)
+        scope_compound(list[i..end].clone(), attr, mut out)
+        i = end
+    }
+    out.into_str_lossy()
+}
+
+/// Where the run of simple selectors that starts at `i` ends.
+fn compound_end(s: str, i: u64) -> u64 {
+    let k = i
+    let depth: u64 = 0
+    while k < s.len() {
+        let c = s.byte(k)
+        if c == '\\' { k += 2; continue }
+        if c == '"' || c == '\'' { k = skip_quoted(s, k); continue }
+        if c == '(' || c == '[' { depth += 1 }
+        if (c == ')' || c == ']') && depth > 0 { depth -= 1 }
+        if depth == 0 && (is_space(c) || c == ',' || c == '>' || c == '+' || c == '~') { return k }
+        k += 1
+    }
+    s.len()
+}
+
+fn scope_compound(s: str, attr: str, mut out: std.bytes.Bytes) {
+    if find_text(s, ":global(", 0) is .Some(at) {
+        let close = compound_close(s, at + 7)
+        if at > 0 { scope_compound(s[0..at].clone(), attr, mut out) }
+        out.push_str(s[at + 8..close])
+        if close + 1 < s.len() { out.push_str(s[close + 1..s.len()]) }
+        return
+    }
+    let colon = first_colon(s)
+    let name = s[0..colon].clone()
+    // These exist once per document and belong to no component.
+    if name == "html" || name == "body" || s.starts_with(":root") || s.starts_with("&") || s.starts_with("html.") || s.starts_with("html[") || s.starts_with("body.") {
+        out.push_str(s)
+        return
+    }
+    out.push_str(name)
+    out.push_byte('[')
+    out.push_str(attr)
+    out.push_byte(']')
+    out.push_str(s[colon..s.len()])
+}
+
+/// The `)` matching the `(` at `open`.
+fn compound_close(s: str, open: u64) -> u64 {
+    let depth: u64 = 0
+    for k in open..s.len() {
+        if s.byte(k) == '(' { depth += 1 }
+        if s.byte(k) == ')' {
+            depth -= 1
+            if depth == 0 { return k }
+        }
+    }
+    s.len()
+}
+
+/// The first `:` outside brackets, or the length of `s`.
+fn first_colon(s: str) -> u64 {
+    let depth: u64 = 0
+    let k: u64 = 0
+    while k < s.len() {
+        let c = s.byte(k)
+        if c == '\\' { k += 2; continue }
+        if c == '[' { depth += 1 }
+        if c == ']' && depth > 0 { depth -= 1 }
+        if c == ':' && depth == 0 { return k }
+        k += 1
+    }
+    s.len()
+}

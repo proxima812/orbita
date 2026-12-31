@@ -1,0 +1,88 @@
+# Orbita
+
+[Русская версия](README.ru.md)
+
+Orbita is a static site engine written in [Blood](https://github.com/anomalyco/blood). It reads `.astro`-style components, runs their scripts while it builds, and writes plain HTML that any host can serve.
+
+It is one executable. There is no Node.js, no `node_modules`, and no JavaScript on your pages unless you put it there.
+
+```astro
+---
+import { getCollection } from "astro:content";
+import Base from "../layouts/Base.astro";
+
+const posts = await getCollection("blog", ({ data }) => !data.draft);
+---
+<Base title="Blog">
+  <ul>
+    {posts.map((post) => (
+      <li><a href={`/blog/${post.id}/`}>{post.data.title}</a></li>
+    ))}
+  </ul>
+</Base>
+
+<style>
+  li { margin-block: 0.5rem; } /* only this page's list */
+</style>
+```
+
+![The documentation site, built with Orbita: a component on the left, its result on the right](.github/home.png)
+
+## Try it
+
+You need Blood 0.0.28 and the C toolchain it links with: clang, plus the Visual Studio Build Tools on Windows.
+
+```sh
+git clone https://github.com/proxima812/orbita orbita
+cd orbita
+blood build orbita.main --release -o orbita    # orbita.exe on Windows
+
+./orbita new my-site
+./orbita dev my-site                 # http://localhost:4321
+./orbita build my-site               # writes my-site/dist
+```
+
+The documentation in [`docs/`](docs/src/content/guide) is itself an Orbita site. Run `./orbita dev docs` to read it in the browser.
+
+## What it can do
+
+- **Components** with props, named slots, dynamic tags, recursion and scoped styles
+- **Pages from files**, including `[slug]` and `[...path]` routes, `getStaticPaths` and `paginate`
+- **Content collections** from Markdown, YAML and JSON, with highlighted code
+- **Islands**: a module that loads at once, when idle, when visible or on a media query
+- **Preview** that reloads the browser and shows mistakes with the file, the line and the code around it
+- **Extras**: endpoints such as `feed.xml.js`, redirects, a sitemap, and assets named by their content
+
+## What it is not
+
+Orbita is not a port of Astro and is not affiliated with it. It borrows the file format and the idea of islands, and covers part of what Astro does. React, Vue and Svelte components, npm packages, bundling, server rendering and MDX are not supported. The [full comparison](docs/src/content/guide/differences.md) lists every gap I know of.
+
+It is also young, and so is Blood, which calls itself pre-alpha. Try it on a small site before you trust it with a big one.
+
+## How it works
+
+Component scripts run in a small interpreter for a subset of JavaScript that also skips TypeScript types. Everything a page can need is loaded before it runs, so rendering never touches the disk.
+
+| File | What it does |
+| --- | --- |
+| `engine/lexer.blood`, `parser.blood`, `markup.blood` | Turn a component into one tree of script and markup |
+| `engine/interp.blood`, `builtins.blood`, `dates.blood` | Run the script: values, functions, text, lists, dates |
+| `engine/render.blood`, `css.blood` | Write HTML, fill slots, scope styles, place islands |
+| `engine/content.blood`, `markdown.blood` | Collections, frontmatter, Markdown and code colours |
+| `engine/load.blood` | Find and link imports |
+| `engine/site.blood`, `dev.blood`, `main.blood` | Routes, the build, the preview server, the command line |
+
+## Working on it
+
+```sh
+blood check                  # types
+blood test                   # everything, needs clang
+blood test --engine vm       # the tests that need no files, works without clang
+blood lint
+```
+
+Tests in `tests/` build whole small sites in memory and compare the output.
+
+## Licence
+
+[MIT](LICENSE)

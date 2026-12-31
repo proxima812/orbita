@@ -1,0 +1,128 @@
+/// Markdown to HTML, with highlighted code blocks and a list of headings.
+namespace orbita
+
+pub struct Heading { pub depth: u64, pub slug: str, pub text: str }
+
+pub fn markdown_html(src: str) -> str {
+    let page = md.to_html_with(src, md.Options { flavor: .Gfm, unsafe_html: true, heading_ids: true })
+    highlight_blocks(page)
+}
+
+fn highlight_blocks(page: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while find_text(page, "<pre><code", at) is .Some(i) {
+        let open = find_text(page, ">", i + 5) ?? break
+        let end = find_text(page, "</code></pre>", open) ?? break
+        out.push(page[at..i])
+        let head = page[i..open].clone()
+        let lang = ""
+        if find_text(head, "language-", 0) is .Some(l) {
+            let from = l + 9
+            let to = from
+            while to < head.len() && head.byte(to) != '"' && head.byte(to) != ' ' { to += 1 }
+            lang = head[from..to].clone()
+        }
+        out.push(highlight(unescape_html(page[open + 1..end].clone()), lang))
+        at = end + 13
+    }
+    out.push(page[at..page.len()])
+    out
+}
+
+/// Undoes the escapes a Markdown renderer writes.
+pub fn unescape_html(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    let t = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
+    t.replace("&amp;", "&")
+}
+
+fn tone_class(t: syntax.Tone) -> str {
+    match t {
+        .Keyword => "k"
+        .StringLit => "s"
+        .Comment => "c"
+        .Number => "n"
+        .Type => "t"
+        .Function => "f"
+        .Property | .Parameter => "p"
+        .Constant => "n"
+        .Operator | .Punctuation => "o"
+        .Addition => "a"
+        .Deletion => "d"
+        .Info => "c"
+        _ => ""
+    }
+}
+
+/// `code` as a `<pre>` whose tokens are wrapped in `<i class="k">`-style tags.
+pub fn highlight(code: str, lang: str) -> str {
+    let out = "<pre class=\"code\""
+    if lang != "" { out.push(" data-lang=\"${html.escape_attr(lang)}\"") }
+    out.push("><code>")
+    let known = match lang {
+        "" | "text" | "txt" | "plain" => ""
+        "html" | "astro" | "vue" | "svelte" | "xml" => "tsx"
+        _ => lang
+    }
+    let lines = std.text.trim_end(code).split("\n")
+    let lexer = syntax.start(known)
+    for n in 0..lines.len() {
+        if n > 0 { out.push("\n") }
+        let line = std.text.trim_end(lines[n])
+        if known == "" {
+            out.push(html.escape_text(line))
+            continue
+        }
+        let spans: Vec<syntax.Span> = []
+        syntax.lex_line(mut lexer, line, mut spans)
+        let at: u64 = 0
+        for s in spans {
+            let from = s.start
+            let to = s.end
+            if from > at { out.push(html.escape_text(line[at..from].clone())) }
+            let class = tone_class(s.tone)
+            let text = html.escape_text(line[from..to].clone())
+            out.push(if class == "" { move text } else { "<i class=\"$class\">$text</i>" })
+            at = to
+        }
+        if at < line.len() { out.push(html.escape_text(line[at..line.len()].clone())) }
+    }
+    out.push("</code></pre>")
+    out
+}
+
+/// Added to pages that show code. Every colour is a variable, so a site can restyle it.
+pub const CODE_CSS: str = "pre.code{background:var(--code-bg,#14161c);color:var(--code-fg,#dfe3ec);padding:1rem 1.15rem;border-radius:10px;overflow-x:auto;font:.875rem/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:2}pre.code code{font:inherit;background:none;padding:0;color:inherit}pre.code i{font-style:normal}pre.code .k{color:var(--code-keyword,#c7a0ff)}pre.code .s{color:var(--code-string,#a8d88b)}pre.code .c{color:var(--code-comment,#7d8597)}pre.code .n{color:var(--code-number,#f3b27a)}pre.code .t{color:var(--code-type,#7fd1c7)}pre.code .f{color:var(--code-function,#83b5ff)}pre.code .p{color:var(--code-property,#e6c98a)}pre.code .o{color:var(--code-punctuation,#9aa3b5)}pre.code .a{color:#a8d88b}pre.code .d{color:#f08a8a}"
+
+/// Every heading of rendered Markdown that has an `id`.
+pub fn headings(page: str) -> Vec<Heading> {
+    let out: Vec<Heading> = []
+    let at: u64 = 0
+    while find_text(page, "<h", at) is .Some(i) {
+        at = i + 2
+        if at >= page.len() { break }
+        let c = page.byte(at)
+        if c < '1' || c > '6' { continue }
+        let open = find_text(page, ">", at) ?? break
+        let end = find_text(page, "</h", open) ?? break
+        let head = page[i..open].clone()
+        let id = find_text(head, "id=\"", 0) ?? continue
+        let stop = find_text(head, "\"", id + 4) ?? continue
+        out.push(Heading { depth: (c - '0').to_u64(), slug: head[id + 4..stop].clone(), text: plain_text(page[open + 1..end].clone()) })
+        at = end
+    }
+    out
+}
+
+/// The text of some HTML without its tags.
+pub fn plain_text(page: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while find_text(page, "<", at) is .Some(i) {
+        out.push(page[at..i])
+        at = (find_text(page, ">", i) ?? page.len() - 1) + 1
+    }
+    out.push(page[at..page.len()])
+    unescape_html(out)
+}

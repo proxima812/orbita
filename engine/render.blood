@@ -1,0 +1,612 @@
+/// Writes markup: elements, components, slots, islands and everything a page needs around them.
+namespace orbita
+
+/// Attributes in the order they were written; a later one replaces an earlier one.
+pub struct Attrs { names: Vec<str>, vals: Vec<Value> }
+
+fn Attrs.put(mut at: Attrs, name: str, v: Value) {
+    for i in 0..at.names.len() {
+        if at.names[i] == name { at.vals[i] = v; return }
+    }
+    at.names.push(name.clone())
+    at.vals.push(v)
+}
+
+fn Attrs.get(at: Attrs, name: str) -> Value {
+    for i in 0..at.names.len() { if at.names[i] == name { return at.vals[i] } }
+    .Undefined
+}
+
+fn Attrs.has(at: Attrs, name: str) -> bool { at.names.contains(name) }
+
+pub fn Vm.render(mut vm: Vm, id: u32, scope: u32, mut out: std.bytes.Bytes) fails { Fault } {
+    match vm.a.node(id) {
+        .Nop => {}
+        .Raw(s) => out.push_str(vm.a.text(s))
+        .Frag(kids) => vm.render_all(kids, scope, mut out)?
+        .Elem(tag, attrs, kids) => vm.render_elem(id, vm.a.text(tag).to_owned(), attrs, kids, scope, mut out)?
+        .Comp(e, attrs, kids) => vm.render_comp(e, attrs, kids, scope, vm.a.pos[id.to_u64()], mut out)?
+        _ => {
+            let v = vm.eval(id, scope)?
+            vm.write_value(v, mut out)?
+        }
+    }
+}
+
+fn Vm.render_all(mut vm: Vm, kids: Ids, scope: u32, mut out: std.bytes.Bytes) fails { Fault } {
+    for i in 0..kids.n { vm.render(vm.a.item(kids, i), scope, mut out)? }
+}
+
+/// Writes the result of `{expression}`: text is escaped, lists are joined, nothing is nothing.
+pub fn Vm.write_value(mut vm: Vm, v: Value, mut out: std.bytes.Bytes) fails { Fault } {
+    match v {
+        .Undefined | .Null | .Bool(_) => {}
+        .Html(s) => out.push_str(vm.a.text(s))
+        .Str(s) => out.push_str(html.escape_text(vm.a.text(s).to_owned()))
+        .Num(n) => out.push_str(num_text(n))
+        .Native(_) => fail fault("a built-in function cannot be shown on a page", 0)
+        .Obj(id) => match vm.objs[id.to_u64()].kind {
+            .Array | .SetObj => for x in vm.items(v) { vm.write_value(x, mut out)? }
+            .Func(_, _) => {
+                let r = vm.call(v, [], .Undefined)?
+                vm.write_value(r, mut out)?
+            }
+            .Component(u) => vm.render_unit(u, vm.plain(), vm.plain(), 0, mut out)?
+            .Content(s) => out.push_str(vm.a.text(s))
+            .Plain => if vm.url_text(id) is .Some(s) { out.push_str(html.escape_text(s)) } else { fail fault("an object cannot be shown on a page; did you mean one of its properties?", 0) }
+            _ => out.push_str(html.escape_text(vm.text_of(v)))
+        }
+    }
+}
+
+// Attributes
+
+/// Evaluates an attribute list. Quoted values stay markup for elements, where they are written
+/// back untouched, and become plain text for components.
+fn Vm.eval_attrs(mut vm: Vm, attrs: Ids, scope: u32, for_component: bool) -> Attrs fails { Fault } {
+    let at = Attrs { names: [], vals: [] }
+    for i in 0..attrs.n {
+        match vm.a.node(vm.a.item(attrs, i)) {
+            .AttrStr(name, v) => {
+                let val: Value = if for_component { vm.str(unescape_html(vm.a.text(v).to_owned())) } else { .Html(v) }
+                at.put(vm.a.text(name).to_owned(), val)
+            }
+            .AttrBare(name) => at.put(vm.a.text(name).to_owned(), .Bool(true))
+            .AttrExpr(name, e) => {
+                let v = vm.eval(e, scope)?
+                at.put(vm.a.text(name).to_owned(), v)
+            }
+            .AttrSpread(e) => {
+                let v = vm.eval(e, scope)?
+                if v is .Obj(o) {
+                    for k in 0..vm.objs[o.to_u64()].keys.len() {
+                        at.put(vm.a.text(vm.objs[o.to_u64()].keys[k]).to_owned(), vm.objs[o.to_u64()].items[k])
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    at
+}
+
+/// The classes a `class:list` value names.
+fn Vm.class_names(vm: Vm, v: Value, mut out: Vec<str>) {
+    match v {
+        .Str(_) | .Html(_) | .Num(_) => {
+            let s = vm.text_of(v).trim()
+            if s != "" { out.push(move s) }
+        }
+        .Obj(id) => {
+            let o = vm.objs[id.to_u64()]
+            if o.kind is .Array | .SetObj {
+                for x in o.items { vm.class_names(x, mut out) }
+            } else {
+                for i in 0..o.keys.len() { if truthy(vm, o.items[i]) { out.push(vm.a.text(o.keys[i]).to_owned()) } }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `{ fontSize: "1rem" }` as `font-size:1rem`.
+fn Vm.style_text(vm: Vm, v: Value) -> str {
+    let .Obj(id) = v else { return vm.text_of(v) }
+    let o = vm.objs[id.to_u64()]
+    let parts: Vec<str> = []
+    for i in 0..o.keys.len() {
+        if is_nullish(o.items[i]) || (o.items[i] is .Bool(_)) { continue }
+        let key = vm.a.text(o.keys[i]).to_owned()
+        parts.push("${if key.starts_with("--") { key.clone() } else { kebab(key) }}:${vm.text_of(o.items[i])}")
+    }
+    std.text.join(parts, ";")
+}
+
+fn kebab(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if std.text.is_ascii_upper(c) { out.push_byte('-') }
+        out.push_byte(std.text.ascii_lower(c))
+    }
+    out.into_str_lossy()
+}
+
+/// Attributes whose `false` means something other than "absent".
+fn is_spelled_out(name: str) -> bool {
+    name.starts_with("aria-") || name.starts_with("data-") || name == "contenteditable" || name == "draggable" || name == "spellcheck"
+}
+
+fn Vm.write_attr(vm: Vm, name: str, v: Value, mut out: std.bytes.Bytes) {
+    let text = match v {
+        .Undefined | .Null => return
+        .Bool(b) => {
+            if !is_spelled_out(name) {
+                if b {
+                    out.push_byte(' ')
+                    out.push_str(name)
+                }
+                return
+            }
+            if b { "true" } else { "false" }
+        }
+        .Html(s) => vm.a.text(s).to_owned().replace("\"", "&quot;")
+        _ => html.escape_attr(if name == "style" { vm.style_text(v) } else { vm.text_of(v) })
+    }
+    out.push_byte(' ')
+    out.push_str(name)
+    out.push_str("=\"")
+    out.push_str(text)
+    out.push_byte('"')
+}
+
+/// Whether an attribute only instructs the engine.
+fn is_directive(name: str) -> bool {
+    name == "class:list" || name == "define:vars" || name.starts_with("set:") || name.starts_with("is:") || name.starts_with("client:") || name.starts_with("transition:")
+}
+
+// Elements
+
+fn Vm.render_elem(mut vm: Vm, id: u32, tag: str, attrs: Ids, kids: Ids, scope: u32, mut out: std.bytes.Bytes) fails { Fault } {
+    let pos = vm.a.pos[id.to_u64()]
+    match tag {
+        "slot" => return vm.render_slot(attrs, kids, scope, mut out)?
+        "script" => return vm.render_script(attrs, kids, scope, pos, mut out)?
+        // Collected when the component was loaded.
+        "style" => if !vm.has_attr(attrs, "is:inline") { return }
+        _ => {}
+    }
+    vm.write_element(tag, attrs, kids, scope, pos, mut out)?
+}
+
+fn Vm.has_attr(vm: Vm, attrs: Ids, name: str) -> bool {
+    for i in 0..attrs.n {
+        match vm.a.node(vm.a.item(attrs, i)) {
+            .AttrStr(n, _) | .AttrBare(n) | .AttrExpr(n, _) => if vm.a.text(n) == name { return true }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The scoping attribute of the component whose markup is being written.
+fn Vm.scope_attr(vm: Vm, scope: u32) -> str {
+    let .Some(.Num(u)) = vm.lookup(scope, vm.unit_name) else { return "" }
+    vm.units[u.to_u64()].scope_attr.clone()
+}
+
+fn is_outside_scoping(tag: str) -> bool {
+    match tag {
+        "html" | "head" | "body" | "meta" | "title" | "link" | "base" | "script" | "style" => true
+        _ => false
+    }
+}
+
+fn Vm.write_element(mut vm: Vm, tag: str, attrs: Ids, kids: Ids, scope: u32, pos: u32, mut out: std.bytes.Bytes) fails { Fault } {
+    let at = vm.eval_attrs(attrs, scope, false)?
+    if tag == "Fragment" {
+        if !vm.write_set(at, mut out)? { vm.render_all(kids, scope, mut out)? }
+        return
+    }
+    out.push_byte('<')
+    out.push_str(tag)
+    let list = at.get("class:list")
+    if !(list is .Undefined) {
+        let names: Vec<str> = []
+        vm.class_names(at.get("class"), mut names)
+        vm.class_names(list, mut names)
+        if names.len() > 0 { at.put("class", vm.str(std.text.join(names, " "))) }
+    }
+    if !is_outside_scoping(tag) {
+        if vm.lookup(scope, vm.vars_name) is .Some(vars) {
+            let own = at.get("style")
+            let style = vm.text_of(vars)
+            if !is_nullish(own) { style = "${vm.style_text(own)};$style" }
+            at.put("style", vm.str(move style))
+        }
+    }
+    for i in 0..at.names.len() {
+        if !is_directive(at.names[i]) { vm.write_attr(at.names[i], at.vals[i], mut out) }
+    }
+    vm.write_island(tag, at, pos, mut out)?
+    if !is_outside_scoping(tag) {
+        let mark = vm.scope_attr(scope)
+        if mark != "" {
+            out.push_byte(' ')
+            out.push_str(mark)
+        }
+    }
+    out.push_byte('>')
+    if is_void_tag(tag) { return }
+    if !vm.write_set(at, mut out)? { vm.render_all(kids, scope, mut out)? }
+    out.push_str("</")
+    out.push_str(tag)
+    out.push_byte('>')
+}
+
+/// Writes `set:html` or `set:text` content, and says whether there was any.
+fn Vm.write_set(mut vm: Vm, at: Attrs, mut out: std.bytes.Bytes) -> bool fails { Fault } {
+    if at.has("set:html") {
+        let v = at.get("set:html")
+        if !is_nullish(v) {
+            if vm.kind(v) is .Some(.Array | .Content(_)) { vm.write_value(v, mut out)? } else { out.push_str(vm.text_of(v)) }
+        }
+        return true
+    }
+    if at.has("set:text") {
+        let v = at.get("set:text")
+        if !is_nullish(v) { out.push_str(html.escape_text(vm.text_of(v))) }
+        return true
+    }
+    false
+}
+
+/// An element with a `client:` directive is brought to life in the browser by a module.
+fn Vm.write_island(mut vm: Vm, tag: str, at: Attrs, pos: u32, mut out: std.bytes.Bytes) fails { Fault } {
+    let when = ""
+    for name in ["load", "idle", "visible", "media"] { if at.has("client:$name") { when = name.clone() } }
+    if when == "" { return }
+    let module = at.get("client:module")
+    if is_nullish(module) || (module is .Bool(_)) {
+        fail fault("`<$tag client:$when>` also needs `client:module=\"/path/to/module.js\"`", pos)
+    }
+    vm.page.islands = true
+    let kind = vm.str(move when)
+    vm.write_attr("data-island", kind, mut out)
+    vm.write_attr("data-module", module, mut out)
+    if at.has("client:media") { vm.write_attr("data-media", at.get("client:media"), mut out) }
+    let props = at.get("client:props")
+    if !is_nullish(props) {
+        let json = vm.str(vm.json_text(props, "", 0)?)
+        vm.write_attr("data-props", json, mut out)
+    }
+}
+
+/// A plain `<script>` becomes a module at the end of the page, once however often it appears.
+fn Vm.render_script(mut vm: Vm, attrs: Ids, kids: Ids, scope: u32, pos: u32, mut out: std.bytes.Bytes) fails { Fault } {
+    if attrs.n == 0 {
+        if kids.n == 0 { return }
+        if vm.a.node(vm.a.item(kids, 0)) is .Raw(s) {
+            let code = vm.a.text(s).trim()
+            if !vm.page.scripts.contains(code) { vm.page.scripts.push(move code) }
+        }
+        return
+    }
+    if vm.has_attr(attrs, "define:vars") {
+        let at = vm.eval_attrs(attrs, scope, false)?
+        out.push_str("<script>(function(){")
+        if at.get("define:vars") is .Obj(id) {
+            let keys = vm.objs[id.to_u64()].keys.clone()
+            for k in keys {
+                let v = vm.own(id, k) ?? Value.Undefined
+                out.push_str("const ${vm.a.text(k)}=${script_json(vm.json_text(v, "", 0)?)};")
+            }
+        }
+        vm.render_all(kids, scope, mut out)?
+        out.push_str("})()</script>")
+        return
+    }
+    vm.write_element("script", attrs, kids, scope, pos, mut out)?
+}
+
+/// JSON that cannot end the `<script>` it is written into.
+fn script_json(s: str) -> str { s.replace("<", "\\u003c") }
+
+// Components
+
+fn Vm.render_comp(mut vm: Vm, e: u32, attrs: Ids, kids: Ids, scope: u32, pos: u32, mut out: std.bytes.Bytes) fails { Fault } {
+    let f = vm.eval(e, scope)?
+    // `const Tag = "h2"` and then `<Tag>`.
+    if f is .Str(tag) { return vm.write_element(vm.a.text(tag).to_owned(), attrs, kids, scope, pos, mut out)? }
+    let at = vm.eval_attrs(attrs, scope, true)?
+    let props = vm.plain()
+    for i in 0..at.names.len() {
+        let name = at.names[i].clone()
+        if name.starts_with("client:") {
+            fail fault("`$name` works on elements, not on components: put it on a tag together with `client:module`", pos)
+        }
+        if name != "is:slot" { vm.put_str(props, name, at.vals[i]) }
+    }
+    if f is .Native(n) { return vm.render_native(n, at, pos, mut out)? }
+    match vm.kind(f) {
+        .Some(.Component(u)) => {
+            // A class passed down should still match the styles of the component that wrote it.
+            let mark = vm.scope_attr(scope)
+            if mark != "" && at.has("class") { vm.put_str(props, mark, .Bool(true)) }
+            let slots = vm.build_slots(kids, scope)?
+            vm.render_unit(u, props, slots, pos, mut out)?
+        }
+        .Some(.Content(s)) => out.push_str(vm.a.text(s))
+        .Some(.Func(_, _)) => {
+            let r = vm.call(f, [props], .Undefined)?
+            vm.write_value(r, mut out)?
+        }
+        _ => fail fault("this is not a component; was it imported from a component file?", pos)
+    }
+}
+
+/// `<Image>` and `<Code>`.
+fn Vm.render_native(mut vm: Vm, n: Native, at: Attrs, pos: u32, mut out: std.bytes.Bytes) fails { Fault } {
+    if n == .Code {
+        out.push_str(highlight(vm.text_of(at.get("code")), if at.has("lang") { vm.text_of(at.get("lang")) } else { "" }))
+        return
+    }
+    if n != .Image { fail fault("this built-in function is not a component", pos) }
+    let src = at.get("src")
+    if src is .Obj(_) { src = vm.prop(src, "src") }
+    if is_nullish(src) { fail fault("`<Image>` needs `src`", pos) }
+    if !at.has("alt") { fail fault("`<Image>` needs `alt`; use an empty one for decoration", pos) }
+    out.push_str("<img")
+    vm.write_attr("src", src, mut out)
+    for i in 0..at.names.len() { if at.names[i] != "src" { vm.write_attr(at.names[i], at.vals[i], mut out) } }
+    if !at.has("loading") { out.push_str(" loading=\"lazy\"") }
+    if !at.has("decoding") { out.push_str(" decoding=\"async\"") }
+    out.push_byte('>')
+}
+
+/// The name in `slot="..."`, for a child of a component.
+fn Vm.slot_name(vm: Vm, id: u32) -> str {
+    let attrs = match vm.a.node(id) {
+        .Elem(_, attrs, _) | .Comp(_, attrs, _) => attrs
+        _ => return "default"
+    }
+    for i in 0..attrs.n {
+        if vm.a.node(vm.a.item(attrs, i)) is .AttrStr(name, v) {
+            if vm.a.text(name) == "is:slot" { return vm.a.text(v).to_owned() }
+        }
+    }
+    "default"
+}
+
+fn is_blank(s: str) -> bool { s.trim() == "" }
+
+/// Renders the children of a component into named slots.
+fn Vm.build_slots(mut vm: Vm, kids: Ids, scope: u32) -> Value fails { Fault } {
+    let slots = vm.plain()
+    let names: Vec<str> = []
+    for i in 0..kids.n {
+        let kid = vm.a.item(kids, i)
+        if vm.a.node(kid) is .Raw(s) { if is_blank(vm.a.text(s).to_owned()) { continue } }
+        let name = vm.slot_name(kid)
+        if !names.contains(name) { names.push(move name) }
+    }
+    for name in names {
+        let list: Vec<u32> = []
+        let solid: u64 = 0
+        for i in 0..kids.n {
+            let kid = vm.a.item(kids, i)
+            if vm.slot_name(kid) != name { continue }
+            list.push(kid)
+            if vm.a.node(kid) is .Raw(s) { if is_blank(vm.a.text(s).to_owned()) { continue } }
+            solid += 1
+        }
+        // `<List>{(item) => <li>{item}</li>}</List>` hands the function itself over.
+        if solid == 1 {
+            let only: Value = .Undefined
+            for kid in list { if vm.a.node(kid) is .Slot(e) { if vm.a.node(e) is .Func(_) { only = vm.eval(e, scope)? } } }
+            if !(only is .Undefined) {
+                vm.put_str(slots, name, only)
+                continue
+            }
+        }
+        let out = std.bytes.Bytes.new()
+        for kid in list { vm.render(kid, scope, mut out)? }
+        let text = out.into_str_lossy()
+        if is_blank(text) { continue }
+        let v: Value = .Html(vm.a.store(move text))
+        vm.put_str(slots, name, v)
+    }
+    slots
+}
+
+fn Vm.render_slot(mut vm: Vm, attrs: Ids, kids: Ids, scope: u32, mut out: std.bytes.Bytes) fails { Fault } {
+    let at = vm.eval_attrs(attrs, scope, true)?
+    let name = if at.has("name") { vm.text_of(at.get("name")) } else { "default" }
+    let v = vm.prop(vm.lookup(scope, vm.slots_name) ?? .Undefined, name)
+    if v is .Undefined { vm.render_all(kids, scope, mut out)? } else { vm.write_value(v, mut out)? }
+}
+
+/// The `Astro` object one component sees.
+fn Vm.astro_object(mut vm: Vm, unit: u32, props: Value, slots: Value) -> Value {
+    let o = vm.plain()
+    vm.put_str(o, "props", props)
+    vm.put_str(o, "params", vm.page.params)
+    vm.put_str(o, "url", vm.page.url)
+    vm.put_str(o, "site", vm.site_url())
+    let generator = vm.str("Orbita v$VERSION")
+    vm.put_str(o, "generator", generator)
+    vm.put_str(o, "redirect", .Native(.Redirect))
+    let own = vm.new_obj(.Component(unit), [], [])
+    vm.put_str(o, "self", own)
+    let s = vm.plain()
+    vm.assign_from(s, slots)
+    vm.put_str(s, "has", .Native(.SlotHas))
+    vm.put_str(s, "render", .Native(.SlotRender))
+    vm.put_str(s, "*slots*", slots)
+    vm.put_str(o, "slots", s)
+    o
+}
+
+pub fn Vm.render_unit(mut vm: Vm, unit: u32, props: Value, slots: Value, pos: u32, mut out: std.bytes.Bytes) fails { Fault } {
+    vm.depth += 1
+    if vm.depth > MAX_CALLS { fail fault("components contain each other too deeply", pos) }
+    vm.add_styles(unit)
+    let u = unit.to_u64()
+    let scope = vm.push_scope(vm.units[u].scope)
+    vm.declare(scope, vm.unit_name, .Num(unit.to_f64()), false)
+    vm.declare(scope, vm.slots_name, slots, false)
+    let astro = vm.astro_object(unit, props, slots)
+    for name in ["Astro", "Orbita"] {
+        let id = vm.a.intern(name)
+        vm.declare(scope, id, astro, false)
+    }
+    let parsed = vm.units[u].parsed
+    let (script, body) = (parsed.script, parsed.body)
+    let flow = vm.run_all(script, scope)?
+    // A component that returns early, as after `Astro.redirect`, writes nothing.
+    if !(flow is .Return(_)) {
+        let vars = vm.units[u].vars
+        if vars != 0 {
+            let v = vm.eval(vars, scope)?
+            let text = vm.css_vars(v)
+            let val = vm.str(move text)
+            vm.declare(scope, vm.vars_name, val, false)
+        }
+        vm.render_all(body, scope, mut out)?
+    }
+    vm.depth -= 1
+}
+
+/// `define:vars={{ accent: "red" }}` as `--accent:red`.
+fn Vm.css_vars(vm: Vm, v: Value) -> str {
+    let .Obj(id) = v else { return "" }
+    let o = vm.objs[id.to_u64()]
+    let parts: Vec<str> = []
+    for i in 0..o.keys.len() { parts.push("--${vm.a.text(o.keys[i])}:${vm.text_of(o.items[i])}") }
+    std.text.join(parts, ";")
+}
+
+fn Vm.add_styles(mut vm: Vm, unit: u32) {
+    let u = unit.to_u64()
+    for i in 0..vm.units[u].styles.len() {
+        let s = vm.units[u].styles[i]
+        if !vm.page.css.contains(s) { vm.page.css.push(s) }
+    }
+    if vm.units[u].css != "" && !vm.page.css.contains(unit) { vm.page.css.push(unit) }
+}
+
+// Pages
+
+fn Vm.site_url(mut vm: Vm) -> Value {
+    if vm.site.site == "" { return .Undefined }
+    vm.new_url(vm.site.site, "") catch { Fault { .. } => Value.Undefined }
+}
+
+/// What a finished page asks to have around it.
+pub struct Rendered {
+    pub body: str
+    pub css: str
+    pub scripts: Vec<str>
+    pub islands: bool
+    pub redirect: str
+}
+
+/// Renders the page `unit` at the address `path`.
+pub fn Vm.render_page(mut vm: Vm, unit: u32, path: str, route: str, params: Value, props: Value) -> Rendered fails { Fault } {
+    vm.start_page(path, route, params)?
+    let out = std.bytes.Bytes.new()
+    let u = unit.to_u64()
+    if vm.units[u].kind == .Markdown {
+        vm.render_markdown_page(unit, mut out)?
+    } else {
+        vm.render_unit(unit, props, vm.plain(), 0, mut out)?
+    }
+    let body = out.into_str_lossy()
+    let page = std.mem.replace(mut vm.page, Page {})
+    let order: Vec<(u32, u32)> = []
+    for id in page.css { order.push((vm.units[id.to_u64()].order, id)) }
+    order.sort_by { x, y => if x.0 < y.0 { .Less } else if x.0 > y.0 { .Greater } else { .Equal } }
+    let css = if body.contains("<pre class=\"code\"") { CODE_CSS } else { "" }
+    for o in order {
+        if css != "" { css.push("\n") }
+        css.push(vm.units[o.1.to_u64()].css)
+    }
+    Rendered { body, css, scripts: page.scripts.clone(), islands: page.islands, redirect: page.redirect.clone() }
+}
+
+/// Forgets the previous page and sets the address of the next one.
+pub fn Vm.start_page(mut vm: Vm, path: str, route: str, params: Value) fails { Fault } {
+    vm.depth = 0
+    vm.steps = 0
+    vm.short = false
+    vm.page = Page { path: path.clone(), route: route.clone(), params }
+    let slash = if path == "/" || path.contains(".") { "" } else { "/" }
+    let site = if vm.site.site == "" { "http://localhost:4321" } else { split_origin(vm.site.site).0 }
+    vm.page.url = vm.new_url("$site${url_join(vm.site.base, path)}$slash", "")?
+}
+
+fn Vm.render_markdown_page(mut vm: Vm, unit: u32, mut out: std.bytes.Bytes) fails { Fault } {
+    let u = unit.to_u64()
+    let page = vm.units[u].page
+    let layout = vm.units[u].layout
+    let matter = vm.prop(vm.units[u].exports, "frontmatter")
+    if layout == NO_UNIT {
+        let title = vm.prop(matter, "title")
+        out.push_str("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>")
+        out.push_str(html.escape_text(if is_nullish(title) { "" } else { vm.text_of(title) }))
+        out.push_str("</title></head><body>")
+        out.push_str(vm.a.text(page))
+        out.push_str("</body></html>")
+        return
+    }
+    let props = vm.plain()
+    vm.assign_from(props, matter)
+    vm.put_str(props, "frontmatter", matter)
+    vm.put_str(props, "headings", vm.heading_values(page))
+    vm.put_str(props, "url", vm.page.url)
+    let slots = vm.plain()
+    vm.put_str(slots, "default", .Html(page))
+    vm.render_unit(layout, props, slots, 0, mut out)?
+}
+
+/// Starts islands: loads each element's module when its moment comes and calls its default
+/// export with the element and its props.
+const ISLANDS_JS: str = "const go=async e=>{const m=await import(e.dataset.module);await m.default(e,JSON.parse(e.dataset.props||'{}'));e.dataset.ready=''};for(const e of document.querySelectorAll('[data-island]')){const w=e.dataset.island,r=()=>go(e).catch(x=>console.error('[orbita] island failed',e,x));if(w==='idle')(window.requestIdleCallback||setTimeout)(r);else if(w==='visible'){const o=new IntersectionObserver(s=>{if(s.some(i=>i.isIntersecting)){o.disconnect();r()}});o.observe(e)}else if(w==='media'){const q=matchMedia(e.dataset.media);q.matches?r():q.addEventListener('change',r,{once:true})}else r()}"
+
+/// Assembles the document: `head` goes before `</head>`, scripts before `</body>`.
+pub fn assemble(page: Rendered, head: str) -> str {
+    if page.redirect != "" { return redirect_page(page.redirect) }
+    let foot = ""
+    if page.islands { foot.push("<script type=\"module\">$ISLANDS_JS</script>") }
+    for s in page.scripts { foot.push("<script type=\"module\">$s</script>") }
+    let body = page.body.trim()
+    let out = ""
+    if !std.text.ascii_lower_str(char_slice(body, 0, 9)).starts_with("<!doctype") { out.push("<!DOCTYPE html>\n") }
+    let h: Option<u64> = if head == "" { .None } else { find_text(body, "</head>", 0) }
+    let from: u64 = 0
+    if h is .Some(i) {
+        out.push(body[0..i])
+        out.push(head)
+        from = i
+    } else if head != "" {
+        // No `<head>`: right after the doctype is as early as styles can go.
+        if out == "" {
+            from = (find_text(body, ">", 0) ?? 0) + 1
+            out.push(body[0..from])
+        }
+        out.push(head)
+    }
+    let last: Option<u64> = if foot == "" { .None } else { try std.text.rfind(body, "</body>") }
+    let end = last ?? body.len()
+    if end < from { end = body.len() }
+    out.push(body[from..end])
+    out.push(foot)
+    out.push(body[end..body.len()])
+    out.push("\n")
+    out
+}
+
+pub fn redirect_page(to: str) -> str {
+    let safe = html.escape_attr(to)
+    "<!DOCTYPE html>\n<title>Redirecting to $safe</title><meta http-equiv=\"refresh\" content=\"0;url=$safe\"><meta name=\"robots\" content=\"noindex\"><link rel=\"canonical\" href=\"$safe\"><body><a href=\"$safe\">$safe</a></body>\n"
+}

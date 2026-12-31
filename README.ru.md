@@ -1,0 +1,88 @@
+# Orbita
+
+[English version](README.md)
+
+Orbita — генератор статических сайтов, написанный на языке [Blood](https://github.com/anomalyco/blood). Он читает компоненты в формате `.astro`, выполняет их скрипты во время сборки и записывает обычный HTML, который можно выложить на любой хостинг.
+
+Это один исполняемый файл. Не нужны ни Node.js, ни `node_modules`, а JavaScript попадает на страницы, только если вы сами его туда добавите.
+
+```astro
+---
+import { getCollection } from "astro:content";
+import Base from "../layouts/Base.astro";
+
+const posts = await getCollection("blog", ({ data }) => !data.draft);
+---
+<Base title="Блог">
+  <ul>
+    {posts.map((post) => (
+      <li><a href={`/blog/${post.id}/`}>{post.data.title}</a></li>
+    ))}
+  </ul>
+</Base>
+
+<style>
+  li { margin-block: 0.5rem; } /* действует только на этот список */
+</style>
+```
+
+![Сайт документации, собранный на Orbita: слева компонент, справа результат](.github/home.png)
+
+## Как попробовать
+
+Понадобятся Blood 0.0.28 и инструменты, которыми он собирает программы: clang, а в Windows ещё и Visual Studio Build Tools.
+
+```sh
+git clone https://github.com/proxima812/orbita orbita
+cd orbita
+blood build orbita.main --release -o orbita    # в Windows: orbita.exe
+
+./orbita new my-site
+./orbita dev my-site                 # http://localhost:4321
+./orbita build my-site               # результат в my-site/dist
+```
+
+Документация в папке [`docs/`](docs/src/content/guide) сама собрана на Orbita. Чтобы читать её в браузере, запустите `./orbita dev docs`.
+
+## Что умеет
+
+- **Компоненты** с параметрами, именованными слотами, динамическими тегами, рекурсией и изолированными стилями
+- **Страницы из файлов**, в том числе маршруты `[slug]` и `[...path]`, `getStaticPaths` и `paginate`
+- **Коллекции** из Markdown, YAML и JSON с подсветкой кода
+- **Острова**: модуль загружается сразу, когда браузер свободен, когда элемент стал виден или по медиазапросу
+- **Просмотр**, который сам обновляет браузер и показывает ошибку вместе с файлом, строкой и куском кода
+- **Прочее**: файлы вроде `feed.xml.js`, перенаправления, карта сайта и ресурсы с хешем содержимого в имени
+
+## Чем Orbita не является
+
+Это не порт Astro, и с его авторами проект не связан. Orbita заимствует формат файлов и идею островов и покрывает только часть возможностей Astro. Компоненты React, Vue и Svelte, пакеты из npm, сборка бандлов, серверный рендеринг и MDX не поддерживаются. Все известные мне отличия перечислены в [сравнении](docs/src/content/guide/differences.md) (на английском).
+
+Проект молодой, а сам Blood его авторы называют pre-alpha. Прежде чем доверять Orbita большой сайт, попробуйте её на маленьком.
+
+## Как это устроено
+
+Скрипты компонентов выполняет небольшой встроенный интерпретатор. Он понимает подмножество JavaScript и пропускает типы TypeScript. Всё, что может понадобиться странице, загружается до её запуска, поэтому во время рендеринга движок не обращается к диску.
+
+| Файл | Что делает |
+| --- | --- |
+| `engine/lexer.blood`, `parser.blood`, `markup.blood` | Превращают компонент в единое дерево скрипта и разметки |
+| `engine/interp.blood`, `builtins.blood`, `dates.blood` | Выполняют скрипт: значения, функции, строки, списки, даты |
+| `engine/render.blood`, `css.blood` | Пишут HTML, заполняют слоты, изолируют стили, расставляют острова |
+| `engine/content.blood`, `markdown.blood` | Коллекции, метаданные, Markdown и подсветка кода |
+| `engine/load.blood` | Находит и связывает импорты |
+| `engine/site.blood`, `dev.blood`, `main.blood` | Маршруты, сборка, сервер просмотра, командная строка |
+
+## Разработка
+
+```sh
+blood check                  # проверка типов
+blood test                   # все тесты, нужен clang
+blood test --engine vm       # тесты без файлов, работают и без clang
+blood lint
+```
+
+Тесты в `tests/` собирают в памяти маленькие сайты целиком и сравнивают результат.
+
+## Лицензия
+
+[MIT](LICENSE)

@@ -1,0 +1,91 @@
+/// The site `orbita new` writes.
+namespace orbita
+
+const STARTER: [(str, str); 6] = [
+    ("orbita.config.json", "{\n  \"site\": \"https://example.com\"\n}\n"),
+    (".gitignore", "dist/\n"),
+    ("src/layouts/Base.astro", r###"---
+const { title } = Astro.props;
+---
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+  </head>
+  <body>
+    <main><slot /></main>
+  </body>
+</html>
+
+<style is:global>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font: 1.0625rem/1.65 system-ui, sans-serif; }
+  main { max-width: 42rem; margin: 0 auto; padding: 4rem 1.5rem; }
+</style>
+"###),
+    ("src/pages/index.astro", r###"---
+import { getCollection } from "astro:content";
+import Base from "../layouts/Base.astro";
+
+const notes = (await getCollection("notes")).sort((a, b) => b.data.date - a.data.date);
+---
+<Base title="My site">
+  <h1>My site</h1>
+  <p>Edit <code>src/pages/index.astro</code> and watch this page change.</p>
+  <ul>
+    {notes.map((note) => (
+      <li>
+        <a href={`/notes/${note.id}/`}>{note.data.title}</a>
+        <time datetime={note.data.date.toISOString()}>
+          {note.data.date.toLocaleDateString("en-US", { month: "long", day: "numeric" })}
+        </time>
+      </li>
+    ))}
+  </ul>
+</Base>
+
+<style>
+  h1 { font-size: 2.25rem; line-height: 1.15; margin: 0 0 1rem; }
+  ul { list-style: none; padding: 0; }
+  li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.6rem 0; }
+  time { opacity: 0.65; }
+</style>
+"###),
+    ("src/pages/notes/[id].astro", r###"---
+import { getCollection, render } from "astro:content";
+import Base from "../../layouts/Base.astro";
+
+export async function getStaticPaths() {
+  const notes = await getCollection("notes");
+  return notes.map((note) => ({ params: { id: note.id }, props: { note } }));
+}
+
+const { note } = Astro.props;
+const { Content } = await render(note);
+---
+<Base title={note.data.title}>
+  <p><a href="/">Back</a></p>
+  <h1>{note.data.title}</h1>
+  <Content />
+</Base>
+"###),
+    ("src/content/notes/hello.md", "---\ntitle: Hello\ndate: 2026-01-15\n---\nThis page was written in **Markdown**.\n\n```js\nconsole.log(\"and code is highlighted\");\n```\n"),
+]
+
+/// Writes the starter site into a new or empty folder.
+pub fn write_starter(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Failure } {
+    let there: Vec<str> = []
+    list_files(folder, "", mut there)
+    if there.len() > 0 { fail Failure { msg: "`$folder` already has files in it", place: .None } }
+    let made: Vec<str> = []
+    for f in STARTER {
+        try {
+            std.sys.Fs.make_dir_all(dir_of("$folder/${f.0}"))?
+            std.sys.write_text("$folder/${f.0}", f.1)?
+        } catch { std.sys.IoError { .. } => fail Failure { msg: "cannot write `$folder/${f.0}`", place: .None } }
+        made.push(f.0.clone())
+    }
+    made
+}

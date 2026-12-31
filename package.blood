@@ -1,0 +1,20 @@
+/// `orbita`: a content-first static site engine written in Blood. It reads `.astro`-style
+/// components, runs their frontmatter in a built-in script interpreter and writes plain HTML.
+Package {
+    name: "orbita"
+    version: "0.1.0"
+    entry: "orbita.main"
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "yaml", source: .Blood }
+        Dep { name: "html", source: .Blood }
+        Dep { name: "regex", source: .Blood }
+        Dep { name: "syntax", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

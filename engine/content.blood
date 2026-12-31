@@ -1,0 +1,246 @@
+/// Content collections: Markdown and data files under `src/content/<collection>/`.
+namespace orbita
+
+/// Turns YAML text into a value. `pos` is where the text begins, for error positions.
+pub fn Vm.yaml_text(mut vm: Vm, text: str, pos: u32) -> Value fails { Fault } {
+    let doc = yaml.Doc.parse(text) catch {
+        yaml.Error { offset, msg, .. } => fail fault("this YAML cannot be read: $msg", pos + offset.to_u32())
+    }
+    let root = doc.root_id() ?? return vm.plain()
+    let v = vm.yaml_value(doc, root)
+    if v is .Null { vm.plain() } else { v }
+}
+
+fn Vm.yaml_value(mut vm: Vm, doc: yaml.Doc, node: yaml.NodeId) -> Value {
+    let id = doc.resolve(node) ?? return .Null
+    match doc.kind(id) {
+        .Map => {
+            let o = vm.plain()
+            let cur = doc.first_child(id)
+            while cur is .Some(key) {
+                let val = doc.next_child(id, key) ?? break
+                let name = doc.as_str(key) ?? ""
+                let v = vm.yaml_value(doc, val)
+                vm.put_str(o, name, v)
+                cur = doc.next_child(id, val)
+            }
+            o
+        }
+        .Seq => {
+            let items: Vec<Value> = []
+            let cur = doc.first_child(id)
+            while cur is .Some(item) {
+                items.push(vm.yaml_value(doc, item))
+                cur = doc.next_child(id, item)
+            }
+            vm.array(move items)
+        }
+        .Scalar => {
+            let s = doc.as_str(id) ?? ""
+            if doc.scalar_style(id) != .Plain { return vm.str(move s) }
+            if doc.is_null(id) { return .Null }
+            if doc.as_bool(id) is .Some(b) { return .Bool(b) }
+            if doc.as_f64(id) is .Some(n) { return .Num(n) }
+            if is_plain_date(s) { return vm.new_obj(.Date(parse_date_text(s)), [], []) }
+            vm.str(move s)
+        }
+        _ => .Null
+    }
+}
+
+/// `2024-05-01`, optionally with a time after it.
+fn is_plain_date(s: str) -> bool {
+    if s.len() < 10 { return false }
+    for i in 0..10 {
+        let c = s.byte(i)
+        if i == 4 || i == 7 {
+            if c != '-' { return false }
+        } else if !std.text.is_ascii_digit(c) { return false }
+    }
+    (s.len() == 10 || s.byte(10) == 'T' || s.byte(10) == ' ') && !parse_date_text(s).is_nan()
+}
+
+/// Reads a Markdown file into its frontmatter and the text below it.
+pub fn Vm.read_matter(mut vm: Vm, path: str, text: str) -> (Value, str) fails { Fault } {
+    let base = vm.a.add_source(path, text)
+    let (from, to, rest) = split_fences(text)
+    let data = if rest == 0 { vm.plain() } else { vm.yaml_text(text[from..to].clone(), base + from.to_u32())? }
+    (data, text[rest..text.len()].clone())
+}
+
+/// Adds one file of a collection.
+pub fn Vm.add_entry(mut vm: Vm, collection: str, id: str, path: str, text: str) fails { Fault } {
+    let (data, body) = if path.ends_with(".json") {
+        (vm.parse_json(path, text)?, "")
+    } else if path.ends_with(".yaml") || path.ends_with(".yml") {
+        let base = vm.a.add_source(path, text)
+        (vm.yaml_text(text, base)?, "")
+    } else { vm.read_matter(path, text)? }
+    vm.entries.push(Entry { collection: collection.clone(), id: id.clone(), path: path.clone(), body, data, page: 0 })
+}
+
+fn Vm.entry_value(mut vm: Vm, i: u64) -> Value {
+    let e = vm.plain()
+    let id = vm.str(vm.entries[i].id.clone())
+    let collection = vm.str(vm.entries[i].collection.clone())
+    let body = vm.str(vm.entries[i].body.clone())
+    vm.put_str(e, "id", id)
+    vm.put_str(e, "slug", id)
+    vm.put_str(e, "collection", collection)
+    vm.put_str(e, "data", vm.entries[i].data)
+    vm.put_str(e, "body", body)
+    vm.put_str(e, "*entry*", .Num(i.to_f64()))
+    e
+}
+
+pub fn Vm.get_collection(mut vm: Vm, name: str, filter: Value) -> Value fails { Fault } {
+    let out: Vec<Value> = []
+    let known = false
+    for i in 0..vm.entries.len() {
+        if vm.entries[i].collection != name { continue }
+        known = true
+        let e = vm.entry_value(i)
+        if vm.is_callable(filter) {
+            let keep = vm.call(filter, [e], .Undefined)?
+            if !truthy(vm, keep) { continue }
+        }
+        out.push(e)
+    }
+    if !known { fail fault("there is no collection `$name`; its files belong in src/content/$name/", 0) }
+    vm.array(move out)
+}
+
+/// `getEntry("blog", "first")` or `getEntry({ collection, id })`.
+pub fn Vm.get_entry(mut vm: Vm, args: Vec<Value>) -> Value {
+    let collection = arg(args, 0)
+    let id = arg(args, 1)
+    if collection is .Obj(_) {
+        id = vm.prop(collection, "id")
+        collection = vm.prop(collection, "collection")
+    }
+    let c = vm.text_of(collection)
+    let k = vm.text_of(id)
+    for i in 0..vm.entries.len() {
+        if vm.entries[i].collection == c && vm.entries[i].id == k { return vm.entry_value(i) }
+    }
+    .Undefined
+}
+
+/// `{ Content, headings }` for a Markdown entry.
+pub fn Vm.render_entry(mut vm: Vm, e: Value) -> Value fails { Fault } {
+    let .Num(n) = vm.prop(e, "*entry*") else { fail fault("`render` needs an entry from a collection", 0) }
+    let i = n.to_u64()
+    if vm.entries[i].page == 0 {
+        let page = markdown_html(vm.entries[i].body)
+        vm.entries[i].page = vm.a.store(move page)
+    }
+    let r = vm.plain()
+    let content = vm.new_obj(.Content(vm.entries[i].page), [], [])
+    vm.put_str(r, "Content", content)
+    let list = vm.heading_values(vm.entries[i].page)
+    vm.put_str(r, "headings", list)
+    r
+}
+
+pub fn Vm.heading_values(mut vm: Vm, page: u32) -> Value {
+    let out: Vec<Value> = []
+    for h in headings(vm.a.text(page)) {
+        let o = vm.plain()
+        vm.put_str(o, "depth", .Num(h.depth.to_f64()))
+        let slug = vm.str(h.slug.clone())
+        vm.put_str(o, "slug", slug)
+        let text = vm.str(h.text.clone())
+        vm.put_str(o, "text", text)
+        out.push(o)
+    }
+    vm.array(move out)
+}
+
+/// `paginate(items, { pageSize })`: one route per page of items.
+pub fn Vm.paginate(mut vm: Vm, list: Value, opts: Value) -> Value fails { Fault } {
+    let items = vm.iterate(list, 0)?
+    let want = vm.prop(opts, "pageSize")
+    let size = if want is .Num(n) { std.num.max(n.to_u64(), 1) } else { 10 }
+    let extra_params = vm.prop(opts, "params")
+    let extra_props = vm.prop(opts, "props")
+    let last = std.num.max((items.len() + size - 1) / size, 1)
+    let pattern = vm.page.route.clone()
+    let urls: Vec<Value> = []
+    let params: Vec<Value> = []
+    for n in 1..=last {
+        let p = vm.plain()
+        vm.assign_from(p, extra_params)
+        // `[...page]` leaves the first page at the bare address.
+        let number: Value = if n == 1 && pattern.contains("[...page]") { .Undefined } else { vm.str(std.text.show(n)) }
+        vm.put_str(p, "page", number)
+        let url = vm.fill_route(pattern, p)?
+        urls.push(vm.str(url_join(vm.site.base, url)))
+        params.push(p)
+    }
+    let out: Vec<Value> = []
+    for n in 0..last {
+        let from = std.num.min(n * size, items.len())
+        let to = std.num.min(from + size, items.len())
+        let page = vm.plain()
+        let data = vm.array(items.slice(from, to))
+        vm.put_str(page, "data", data)
+        vm.put_str(page, "start", .Num(from.to_f64()))
+        vm.put_str(page, "end", .Num(to.to_f64() - 1.0))
+        vm.put_str(page, "size", .Num(size.to_f64()))
+        vm.put_str(page, "total", .Num(items.len().to_f64()))
+        vm.put_str(page, "currentPage", .Num((n + 1).to_f64()))
+        vm.put_str(page, "lastPage", .Num(last.to_f64()))
+        let url = vm.plain()
+        vm.put_str(url, "current", urls[n])
+        vm.put_str(url, "prev", if n == 0 { .Undefined } else { urls[n - 1] })
+        vm.put_str(url, "next", if n + 1 == last { .Undefined } else { urls[n + 1] })
+        vm.put_str(page, "url", url)
+        let props = vm.plain()
+        vm.assign_from(props, extra_props)
+        vm.put_str(props, "page", page)
+        let route = vm.plain()
+        vm.put_str(route, "params", params[n])
+        vm.put_str(route, "props", props)
+        out.push(route)
+    }
+    vm.array(move out)
+}
+
+/// Puts `params` into a route pattern such as `/blog/[slug]`.
+pub fn Vm.fill_route(mut vm: Vm, pattern: str, params: Value) -> str fails { Fault } {
+    let out = ""
+    for seg in pattern.split("/") {
+        if seg == "" { continue }
+        let text = ""
+        let at: u64 = 0
+        while find_text(seg, "[", at) is .Some(i) {
+            let end = find_text(seg, "]", i) ?? fail fault("the route `$pattern` has an unclosed `[`", 0)
+            text.push(seg[at..i])
+            let rest = std.text.matches_at(seg, i + 1, "...")
+            let name = seg[(if rest { i + 4 } else { i + 1 })..end].clone()
+            let v = vm.prop(params, name)
+            if is_nullish(v) {
+                if !rest { fail fault("getStaticPaths gave no `$name` for the route `$pattern`", 0) }
+            } else {
+                let value = vm.text_of(v)
+                if !rest && value.contains("/") { fail fault("`$name` is `$value`, but only `[...$name]` may contain a slash", 0) }
+                text.push(value)
+            }
+            at = end + 1
+        }
+        text.push(seg[at..seg.len()])
+        for part in text.split("/") {
+            if part == "" { continue }
+            if part == "." || part == ".." { fail fault("the route `$pattern` cannot contain `$part`", 0) }
+            out.push("/")
+            out.push(part)
+        }
+    }
+    if out == "" { "/" } else { out }
+}
+
+/// Joins the site's base path and a page address.
+pub fn url_join(base: str, url: str) -> str {
+    let b = std.text.strip_suffix(base, "/") ?? base.clone()
+    if url.starts_with("/") { "$b$url" } else { "$b/$url" }
+}

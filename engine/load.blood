@@ -1,0 +1,336 @@
+/// Reads source files and links their imports. Everything a page can need is loaded before it
+/// runs, so rendering itself never touches the disk.
+namespace orbita
+
+pub const VERSION: str = "0.1.0"
+
+/// The folder part of a `/`-separated path.
+pub fn dir_of(path: str) -> str { path[0..(std.text.rfind(path, "/") ?? 0)].clone() }
+
+pub fn name_of(path: str) -> str {
+    let r: Option<u64> = try std.text.rfind(path, "/")
+    match r {
+        .Some(i) => path[i + 1..path.len()].clone()
+        .None => path.clone()
+    }
+}
+
+/// The part after the last dot of the file name, in lower case.
+pub fn ext_of(path: str) -> str {
+    let name = name_of(path)
+    let r: Option<u64> = try std.text.rfind(name, ".")
+    match r {
+        .Some(i) => std.text.ascii_lower_str(name[i + 1..name.len()].clone())
+        .None => ""
+    }
+}
+
+/// Resolves `.` and `..`; `None` when the path climbs out of the project.
+pub fn clean_path(path: str) -> Option<str> {
+    let parts: Vec<str> = []
+    for p in path.split("/") {
+        if p == "" || p == "." { continue }
+        if p == ".." {
+            if parts.len() == 0 { return .None }
+            parts.truncate(parts.len() - 1)
+        } else { parts.push(p.clone()) }
+    }
+    .Some(std.text.join(parts, "/"))
+}
+
+pub fn under(root: str, path: str) -> str { if root == "" || root == "." { path.clone() } else { "$root/$path" } }
+
+/// A short name for some content, safe in URLs.
+pub fn short_hash(bytes: [u8]) -> str {
+    let h = std.hash.xxh64(bytes, 0)
+    let out = ""
+    for _ in 0..8 {
+        let d = (h % 36).to_u8()
+        out.push_byte(if d < 10 { '0' + d } else { 'a' + (d - 10) })
+        h /= 36
+    }
+    out
+}
+
+pub fn Vm.is_file(vm: Vm, path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(under(vm.site.root, path)) catch { std.sys.IoError { .. } => return false }
+    st.kind is .File
+}
+
+pub fn Vm.read_source(vm: Vm, path: str, pos: u32) -> str needs { std.sys.Fs } fails { Fault } {
+    std.sys.Fs.read_text(under(vm.site.root, path)) catch {
+        std.sys.IoError { .. } => fail fault("cannot read `$path`", pos)
+        std.Malformed { .. } => fail fault("`$path` is not UTF-8 text", pos)
+    }
+}
+
+/// Finds the file an import names, relative to the file that imports it.
+fn Vm.resolve_import(vm: Vm, from: str, spec: str, pos: u32) -> str needs { std.sys.Fs } fails { Fault } {
+    let raw = if spec.starts_with("./") || spec.starts_with("../") {
+        "${dir_of(from)}/$spec"
+    } else if spec.starts_with("/") {
+        spec.clone()
+    } else if spec.starts_with("@/") || spec.starts_with("~/") {
+        "src/${spec[2..spec.len()]}"
+    } else {
+        fail fault("cannot import `$spec`: packages from npm are not supported, only files of this project", pos)
+    }
+    let path = clean_path(raw) ?? fail fault("`$spec` points outside the project", pos)
+    if vm.is_file(path) { return path }
+    for tail in [".ts", ".js", ".mjs", ".astro", ".orbita", ".json", "/index.ts", "/index.js", "/index.astro"] {
+        let p = "$path$tail"
+        if vm.is_file(p) { return p }
+    }
+    fail fault("cannot find `$spec`; looked for `$path`", pos)
+}
+
+/// Loads a file once and answers its unit.
+pub fn Vm.load(mut vm: Vm, path: str, pos: u32) -> u32 needs { std.sys.Fs } fails { Fault } {
+    if vm.unit_index.get_cloned(path) is .Some(id) {
+        let u = vm.units[id.to_u64()]
+        // Components may refer to each other in a circle, since they only run when rendered.
+        if !u.ready && u.kind == .Script { fail fault("`$path` imports itself through other modules", pos) }
+        return id
+    }
+    let text = vm.read_source(path, pos)?
+    let kind: UnitKind = match ext_of(path) {
+        "astro" | "orbita" => .Component
+        "js" | "ts" | "mjs" | "mts" => .Script
+        "md" | "markdown" => .Markdown
+        "css" => .Style
+        "json" | "yaml" | "yml" => .Data
+        _ => fail fault("do not know how to import `$path`", pos)
+    }
+    let id = vm.add_unit(path, kind)
+    let exports = vm.units[id.to_u64()].exports
+    match kind {
+        .Component => vm.load_component(id, path, text)?
+        .Script => vm.load_script(id, path, text)?
+        .Markdown => vm.load_markdown(id, path, text)?
+        .Style => vm.units[id.to_u64()].css = strip_comments(text)
+        .Data => {
+            let v = if path.ends_with(".json") { vm.parse_json(path, text)? } else {
+                let base = vm.a.add_source(path, text)
+                vm.yaml_text(text, base)?
+            }
+            vm.put_str(exports, "default", v)
+        }
+    }
+    vm.units[id.to_u64()].ready = true
+    vm.units[id.to_u64()].order = vm.next_order()
+    id
+}
+
+/// Makes room for a unit that is about to load.
+fn Vm.add_unit(mut vm: Vm, path: str, kind: UnitKind) -> u32 {
+    let empty = Ids { at: 0, n: 0 }
+    let id = vm.units.len().to_u32()
+    // A scope that lives as long as the program: no caller may reuse its slot.
+    let scope = vm.push_scope(0)
+    vm.closures += 1
+    let exports = vm.plain()
+    vm.units.push(Unit {
+        path: path.clone(), kind, parsed: Parsed { script: empty, body: empty, imports: [], exports: [] }, scope, exports, css: "",
+        scope_attr: "", vars: 0, styles: [], order: 0, layout: NO_UNIT, page: 0, ready: false,
+    })
+    vm.unit_index.insert(path.clone(), id)
+    id
+}
+
+fn Vm.next_order(vm: Vm) -> u32 {
+    let n: u32 = 0
+    for u in vm.units { if u.order > n { n = u.order } }
+    n + 1
+}
+
+fn Vm.load_component(mut vm: Vm, id: u32, path: str, text: str) needs { std.sys.Fs } fails { Fault } {
+    vm.parse_unit(id, path, text)?
+    vm.link(id, path)?
+}
+
+fn Vm.parse_unit(mut vm: Vm, id: u32, path: str, text: str) fails { Fault } {
+    let first = vm.a.nodes.len()
+    let parsed = parse_component(mut vm.a, path, text)?
+    vm.collect_styles(id, path, first)?
+    let own = vm.new_obj(.Component(id), [], [])
+    vm.put_str(vm.units[id.to_u64()].exports, "default", own)
+    vm.units[id.to_u64()].parsed = move parsed
+}
+
+/// Takes the `<style>` elements out of a component that was just parsed.
+fn Vm.collect_styles(mut vm: Vm, id: u32, path: str, first: u64) fails { Fault } {
+    let mark = "data-o-${short_hash(std.bytes.of_str(path))[0..6]}"
+    let css = ""
+    let scoped = false
+    let vars: u32 = 0
+    for n in first..vm.a.nodes.len() {
+        let .Elem(tag, attrs, kids) = vm.a.nodes[n] else { continue }
+        if vm.a.text(tag) != "style" || vm.has_attr(attrs, "is:inline") { continue }
+        if vm.has_attr(attrs, "lang") { fail fault("only plain CSS is supported in `<style>`", vm.a.pos[n]) }
+        for i in 0..attrs.n {
+            if vm.a.node(vm.a.item(attrs, i)) is .AttrExpr(name, e) { if vm.a.text(name) == "define:vars" { vars = e } }
+        }
+        if kids.n == 0 { continue }
+        let .Raw(s) = vm.a.node(vm.a.item(kids, 0)) else { continue }
+        let source = vm.a.text(s).to_owned()
+        if css != "" { css.push("\n") }
+        if vm.has_attr(attrs, "is:global") { css.push(strip_comments(source)) } else {
+            css.push(scope_css(source, mark))
+            scoped = true
+        }
+    }
+    let u = id.to_u64()
+    vm.units[u].css = move css
+    vm.units[u].vars = vars
+    if scoped { vm.units[u].scope_attr = move mark }
+}
+
+fn Vm.load_script(mut vm: Vm, id: u32, path: str, text: str) needs { std.sys.Fs } fails { Fault } {
+    let parsed = parse_module(mut vm.a, path, text)?
+    let u = id.to_u64()
+    let script = parsed.script
+    vm.units[u].parsed = move parsed
+    vm.link(id, path)?
+    let scope = vm.units[u].scope
+    let _ = vm.run_all(script, scope)?
+    let exports = vm.units[u].exports
+    for i in 0..vm.units[u].parsed.exports.len() {
+        let e = vm.units[u].parsed.exports[i]
+        vm.put(exports, e.0, vm.lookup(scope, e.1) ?? .Undefined)
+    }
+    let star = vm.a.intern("*default*")
+    if vm.lookup(scope, star) is .Some(v) { vm.put_str(exports, "default", v) }
+}
+
+fn Vm.load_markdown(mut vm: Vm, id: u32, path: str, text: str) needs { std.sys.Fs } fails { Fault } {
+    let (matter, body) = vm.read_matter(path, text)?
+    let page = vm.a.store(markdown_html(body))
+    let u = id.to_u64()
+    vm.units[u].page = page
+    let exports = vm.units[u].exports
+    let content = vm.new_obj(.Content(page), [], [])
+    vm.put_str(exports, "default", content)
+    vm.put_str(exports, "Content", content)
+    vm.put_str(exports, "frontmatter", matter)
+    vm.put_str(exports, "headings", vm.heading_values(page))
+    let layout = vm.prop(matter, "layout")
+    if !is_nullish(layout) {
+        let at = vm.a.sources[vm.a.sources.len() - 1].base
+        let file = vm.resolve_import(path, vm.text_of(layout), at)?
+        let l = vm.load(file, at)?
+        if vm.units[l.to_u64()].kind != .Component { fail fault("the layout `$file` is not a component", at) }
+        vm.units[u].layout = l
+    }
+}
+
+/// Loads everything a unit imports and binds the names.
+fn Vm.link(mut vm: Vm, id: u32, path: str) needs { std.sys.Fs } fails { Fault } {
+    let u = id.to_u64()
+    let scope = vm.units[u].scope
+    for i in 0..vm.units[u].parsed.imports.len() {
+        let im = vm.units[u].parsed.imports[i]
+        let (from, imported, local, pos) = (im.from.clone(), im.imported.clone(), im.local, im.pos)
+        let module = vm.import_value(id, path, from, pos)?
+        if imported == "" { continue }
+        let v = if imported == "*" { module } else { vm.prop(module, imported) }
+        if v is .Undefined {
+            fail fault(if imported == "default" { "`$from` has no default export" } else { "`$from` does not export `$imported`" }, pos)
+        }
+        vm.declare(scope, local, v, false)
+    }
+}
+
+/// The exports of whatever `spec` names, as an object.
+fn Vm.import_value(mut vm: Vm, id: u32, path: str, spec: str, pos: u32) -> Value needs { std.sys.Fs } fails { Fault } {
+    let natives: Vec<(str, Native)> = match spec {
+        "astro:content" | "orbita:content" => {
+            vm.load_content()?
+            [("getCollection", .GetCollection), ("getEntry", .GetEntry), ("render", .RenderEntry), ("defineCollection", .Identity)]
+        }
+        "astro:assets" | "orbita:assets" => [("Image", .Image)]
+        "astro:components" | "orbita:components" => [("Code", .Code)]
+        _ => []
+    }
+    if natives.len() > 0 {
+        let o = vm.plain()
+        for n in natives { vm.put_str(o, n.0, .Native(n.1)) }
+        return o
+    }
+    let query = find_text(spec, "?", 0) ?? spec.len()
+    let file = vm.resolve_import(path, spec[0..query].clone(), pos)?
+    let want = spec[query..spec.len()].clone()
+    if want == "?raw" {
+        let o = vm.plain()
+        let text = vm.str(vm.read_source(file, pos)?)
+        vm.put_str(o, "default", text)
+        return o
+    }
+    let known = match ext_of(file) {
+        "astro" | "orbita" | "js" | "ts" | "mjs" | "mts" | "md" | "markdown" | "css" | "json" | "yaml" | "yml" => true
+        _ => false
+    }
+    if want == "?url" || !known {
+        let url = vm.asset_url(file, pos)?
+        let v = vm.str(move url)
+        let o = vm.plain()
+        if want == "?url" { vm.put_str(o, "default", v) } else {
+            let image = vm.plain()
+            vm.put_str(image, "src", v)
+            let format = vm.str(ext_of(file))
+            vm.put_str(image, "format", format)
+            vm.put_str(o, "default", image)
+        }
+        return o
+    }
+    let unit = vm.load(file, pos)?
+    if vm.units[unit.to_u64()].kind == .Style && !vm.units[id.to_u64()].styles.contains(unit) { vm.units[id.to_u64()].styles.push(unit) }
+    vm.units[unit.to_u64()].exports
+}
+
+/// The public address of a file that pages link to. A build copies it under a name that
+/// changes with its content; a preview serves it from where it is.
+fn Vm.asset_url(mut vm: Vm, file: str, pos: u32) -> str needs { std.sys.Fs } fails { Fault } {
+    if vm.site.dev { return url_join(vm.site.base, "/@file/$file") }
+    let bytes = std.sys.Fs.read(under(vm.site.root, file)) catch { std.sys.IoError { .. } => fail fault("cannot read `$file`", pos) }
+    let name = name_of(file)
+    let ext = ext_of(file)
+    let stem = if ext == "" { name.clone() } else { name[0..name.len() - ext.len() - 1].clone() }
+    let public = "_assets/${percent_encode(stem, "-_.")}.${short_hash(bytes)}.$ext"
+    let seen = false
+    for a in vm.assets { if a.1 == public { seen = true } }
+    let url = url_join(vm.site.base, "/$public")
+    if !seen { vm.assets.push((file.clone(), move public)) }
+    url
+}
+
+/// Reads every collection under `src/content`, once.
+fn Vm.load_content(mut vm: Vm) needs { std.sys.Fs } fails { Fault } {
+    if vm.entries.len() > 0 { return }
+    let files: Vec<str> = []
+    list_files(under(vm.site.root, "src/content"), "", mut files)
+    for f in files {
+        let slash = find_text(f, "/", 0) ?? continue
+        let ext = ext_of(f)
+        if ext != "md" && ext != "markdown" && ext != "json" && ext != "yaml" && ext != "yml" { continue }
+        if name_of(f).starts_with("_") { continue }
+        let id = f[slash + 1..f.len() - ext.len() - 1].clone()
+        let path = "src/content/$f"
+        let text = vm.read_source(path, 0)?
+        vm.add_entry(f[0..slash].clone(), std.text.strip_suffix(id, "/index") ?? id.clone(), path, text)?
+    }
+}
+
+/// Every file below `dir`, as paths relative to it, in name order. A missing folder is empty.
+pub fn list_files(dir: str, prefix: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let found = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    found.sort_by { x, y => std.text.cmp(x.name, y.name) }
+    for e in found {
+        if e.name.starts_with(".") { continue }
+        let path = "$prefix${e.name}"
+        match e.kind {
+            .Dir => list_files("$dir/${e.name}", "$path/", mut out)
+            .File => out.push(move path)
+            _ => {}
+        }
+    }
+}

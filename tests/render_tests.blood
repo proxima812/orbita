@@ -1,0 +1,93 @@
+/// Rendering a single component that imports nothing.
+namespace orbita
+
+/// The page `src` renders to, without its doctype, or the error.
+fn page(src: str) -> str {
+    let vm = Vm.new(Config {})
+    let r: Result<str, Fault> = try {
+        let unit = vm.add_unit("src/pages/index.astro", .Component)
+        vm.parse_unit(unit, "src/pages/index.astro", src)?
+        let p = vm.render_page(unit, "/", "/", .Undefined, vm.plain())?
+        let head = if p.css == "" { "" } else { "<style>${p.css}</style>" }
+        assemble(p, head)
+    }
+    match move r {
+        .Ok(out) => std.text.strip_prefix(out, "<!DOCTYPE html>\n") ?? out.clone()
+        .Err(e) => "! ${std.text.show(vm.failure(e))}"
+    }
+}
+
+test "expressions in markup" {
+    assert page("---\nconst name = 'A & B';\n---\n<p title={name}>{name}</p>") == "<p title=\"A &amp; B\">A &amp; B</p>\n"
+    assert page("<ul>{[1, 2].map((n) => <li>{n}</li>)}</ul>") == "<ul><li>1</li><li>2</li></ul>\n"
+    assert page("<p>{true && 'yes'}{false && 'no'}{null}{undefined}{0}</p>") == "<p>yes0</p>\n"
+    assert page("{[1, 2].map((n) => { if (n > 1) return null; return <b>{n}</b> })}") == "<b>1</b>\n"
+    assert page("<>a{/* note */}b<!-- c --></>") == "ab<!-- c -->\n"
+}
+
+test "attributes" {
+    assert page("---\nconst id = 'x'; const more = { href: '/a', hidden: false };\n---\n<a {id} {...more} data-on={true} disabled={true}>t</a>") == "<a id=\"x\" href=\"/a\" data-on=\"true\" disabled>t</a>\n"
+    assert page("<div class=\"a\" class:list={['b', { c: true, d: false }, ['e']]} />") == "<div class=\"a b c e\"></div>\n"
+    assert page("<p style={{ fontSize: '2rem', '--x': 1 }}></p>") == "<p style=\"font-size:2rem;--x:1\"></p>\n"
+    assert page("<p set:html={'<b>x</b>'} /><p set:text={'<b>'} />") == "<p><b>x</b></p><p>&lt;b&gt;</p>\n"
+    assert page("<img src=\"/a.png\" alt=\"a > b\"><br/>") == "<img src=\"/a.png\" alt=\"a > b\"><br>\n"
+    assert page("<a href={`/x/$${1 + 1}`} title=`t$${3}`>x</a>") == "<a href=\"/x/2\" title=\"t3\">x</a>\n"
+}
+
+test "styles are scoped to their component" {
+    let out = page("<html><head></head><body><h1>x</h1></body></html>\n<style>h1, .a > b:hover { color: red } :global(p) i {} @media (min-width: 1px) { h1 { top: 0 } }</style>")
+    let mark = "data-o-${short_hash(std.bytes.of_str("src/pages/index.astro"))[0..6]}"
+    assert out.contains("<h1 $mark>x</h1>")
+    assert out.contains("h1[$mark], .a[$mark] > b[$mark]:hover { color: red }")
+    assert out.contains("p i[$mark] {}")
+    assert out.contains("@media (min-width: 1px) { h1[$mark] { top: 0 }")
+    assert out.contains("</style></head>")
+}
+
+test "redirects from a page" {
+    assert page("---\nreturn Astro.redirect('/new');\n---\n<p>never</p>").contains("content=\"0;url=/new\"")
+}
+
+const WHOLE: str = r###"---
+import A from "./a";
+import { b as c, type D } from "./b";
+interface P { x: string }
+const { x = 1, ...rest }: P = Astro.props;
+export async function f(a: number, ...r) { for (const q of [1, 2]) { if (q > 1) break; else continue } return `t${a + `n${x}`}` }
+let y = x ? { a: 1, [x]: 2, m() { return 3 } } : [1, , ...rest];
+try { y.z?.[0]?.(1); throw new Error("ы") } catch { y = /[/\]]+/gi } finally { y ??= null }
+switch (y) { case 1: y++; default: --y }
+---
+<!DOCTYPE html>
+<A.b {...rest} {x} t="q" u='w' v=z n={`${x}`} class:list={[x]}>текст {y && <p style={{ a: 1 }}>&amp;{/* c */}</p>}</A.b>
+<br><!-- note --><script>if (a < b) {}</script><style>a:hover, b > c { d: e } @media x { f { g: h } }</style>
+"###
+
+/// A preview reads files while they are being typed, so every unfinished one must be an error
+/// to show rather than a crash.
+test "unfinished files never crash the engine" {
+    let n: u64 = 0
+    while n <= WHOLE.len() {
+        if WHOLE.is_char_boundary(n) {
+            let a = Ast.new()
+            let r: Result<Parsed, Fault> = try { parse_component(mut a, "x.astro", WHOLE[0..n].clone())? }
+            if n == WHOLE.len() { assert r is .Ok(_) }
+            if r is .Err(e) { assert a.locate(e.pos) is .Some(_) }
+        }
+        n += 9
+    }
+}
+
+test "odd values are handled" {
+    assert page("<p style={{ 'цвет': 1, fontSize: 2 }}></p>") == "<p style=\"цвет:1;font-size:2\"></p>\n"
+    assert eval_js("const r = [new Date('5 мая').getTime(), Date.parse('')]") == "[null,null]"
+    assert eval_js("const r = ['abc'.slice(NaN), 'abc'.slice(-Infinity, Infinity), 'abc'.split('', -1), 'abc'.at(1e30) ?? null, 'a'.padStart(-5)]") == r#"["abc","abc",["a","b","c"],null,"a"]"#
+    assert eval_js("const r = [(5).toFixed(-1), (255).toString(16), (1e21).toString(), (-1.5).toFixed(1), Math.round(-1.5)]") == r#"["5","ff","1e+21","-1.5",-1]"#
+    assert eval_js("const r = [1e20, 1.5e16, 123456.789, 1e-6, 1.5e-7, 0.05, -2.5].map(String).join()") == "\"100000000000000000000,15000000000000000,123456.789,0.000001,1.5e-7,0.05,-2.5\""
+    assert eval_js("const r = [1 << 33, 2 ** 40 | 0, -1 >> 1]") == "[2,0,-1]"
+    assert eval_js("const r = new Date(NaN).toISOString()").starts_with("!")
+    assert eval_js("const r = String.fromCodePoint(-1, 1e12, 0xD800, 65).at(-1)") == "\"A\""
+    assert eval_js("const a = []; a[1e18] = 1").starts_with("!")
+    assert eval_js("const o = {}; o.o = o; const r = o").starts_with("!")
+    assert eval_js("const r = [new Date(1e300).getTime(), new Date(8.64e15).getFullYear(), new Date(-1).toISOString()]") == r#"[null,275760,"1969-12-31T23:59:59.999Z"]"#
+}

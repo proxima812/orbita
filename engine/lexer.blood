@@ -1,0 +1,285 @@
+/// Tokens, produced one at a time so the parser can switch between script, template literals,
+/// regular expressions and markup at any byte.
+namespace orbita
+
+@derive(Copy, Eq)
+pub enum Tk { Eof, Word, Num, Str, Tick, Punct, Private }
+
+@derive(Copy)
+pub struct Tok {
+    pub kind: Tk
+    pub at: u64
+    pub end: u64
+    /// Whether a line break came before the token (for automatic semicolons).
+    pub nl: bool
+}
+
+pub struct Parser {
+    pub a: Ast
+    pub src: Vec<u8>
+    pub base: u32
+    pub pos: u64
+    pub tok: Tok
+    pub depth: u64
+    pub imports: Vec<Import>
+    /// Names a module exports, each paired with the local binding behind it.
+    pub exports: Vec<(u32, u32)>
+}
+
+pub fn Parser.new(move a: Ast, text: str, base: u32) -> Parser {
+    Parser {
+        a, src: std.bytes.of_str(text), base, pos: 0, depth: 0,
+        tok: Tok { kind: .Eof, at: 0, end: 0, nl: false }, imports: [], exports: [],
+    }
+}
+
+pub fn is_word_start(c: u8) -> bool { std.text.is_ascii_alpha(c) || c == '_' || c == '$' || c >= 128 }
+pub fn is_word_byte(c: u8) -> bool { is_word_start(c) || std.text.is_ascii_digit(c) }
+pub fn is_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
+
+/// The byte at `i`, or `0` past the end.
+pub fn Parser.at(p: Parser, i: u64) -> u8 { if i < p.src.len() { p.src[i] } else { 0 } }
+
+pub fn Parser.looking_at(p: Parser, i: u64, s: str) -> bool {
+    i + s.len() <= p.src.len() && std.bytes.eq(p.src.view_range(i, i + s.len()), s)
+}
+
+pub fn Parser.slice(p: Parser, from: u64, to: u64) -> str {
+    std.text.from_utf8_lossy(p.src.view_range(from, to))
+}
+
+pub fn Parser.error(p: Parser, msg: str, at: u64) -> Fault { fault(msg.clone(), p.base + at.to_u32()) }
+
+pub fn Parser.here(p: Parser) -> u32 { p.base + p.tok.at.to_u32() }
+
+/// Longest first. Any other byte is a token of its own.
+const PUNCTS: [str; 31] = [
+    "...", "===", "!==", "**=", "&&=", "||=", "??=", "<<=", ">>=",
+    "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=",
+    "%=", "&=", "|=", "^=", "**", "<<", ">>",
+]
+
+/// Skips blanks and comments from `p.pos`; answers whether a line break was among them.
+fn Parser.skip_blank(mut p: Parser) -> bool fails { Fault } {
+    let nl = false
+    while p.pos < p.src.len() {
+        let c = p.src[p.pos]
+        if is_space(c) {
+            if c == '\n' { nl = true }
+            p.pos += 1
+        } else if c == '/' && p.at(p.pos + 1) == '/' {
+            while p.pos < p.src.len() && p.src[p.pos] != '\n' { p.pos += 1 }
+        } else if c == '/' && p.at(p.pos + 1) == '*' {
+            let from = p.pos
+            p.pos += 2
+            while p.pos < p.src.len() && !p.looking_at(p.pos, "*/") {
+                if p.src[p.pos] == '\n' { nl = true }
+                p.pos += 1
+            }
+            if p.pos >= p.src.len() { fail p.error("this comment is never closed", from) }
+            p.pos += 2
+        } else {
+            break
+        }
+    }
+    nl
+}
+
+/// Reads the next token into `p.tok`.
+pub fn Parser.advance(mut p: Parser) fails { Fault } {
+    let nl = p.skip_blank()?
+    let at = p.pos
+    if at >= p.src.len() {
+        p.tok = Tok { kind: .Eof, at, end: at, nl }
+        return
+    }
+    let c = p.src[at]
+    let kind: Tk = .Punct
+    if is_word_start(c) {
+        kind = .Word
+        while is_word_byte(p.at(p.pos)) { p.pos += 1 }
+    } else if c == '#' && is_word_start(p.at(at + 1)) {
+        kind = .Private
+        p.pos += 1
+        while is_word_byte(p.at(p.pos)) { p.pos += 1 }
+    } else if std.text.is_ascii_digit(c) || (c == '.' && std.text.is_ascii_digit(p.at(at + 1))) {
+        kind = .Num
+        p.scan_number()
+    } else if c == '"' || c == '\'' {
+        kind = .Str
+        p.pos += 1
+        while p.at(p.pos) != c {
+            if p.pos >= p.src.len() || p.src[p.pos] == '\n' { fail p.error("this string is never closed", at) }
+            p.pos += if p.src[p.pos] == '\\' { 2 } else { 1 }
+        }
+        p.pos += 1
+    } else if c == '`' {
+        kind = .Tick
+        p.pos += 1
+    } else {
+        let len: u64 = 1
+        for s in PUNCTS {
+            if p.looking_at(at, s) {
+                len = s.len()
+                break
+            }
+        }
+        // `a?.5:b` is a conditional, not an optional chain.
+        if p.looking_at(at, "?.") && std.text.is_ascii_digit(p.at(at + 2)) { len = 1 }
+        p.pos = at + len
+    }
+    p.tok = Tok { kind, at, end: p.pos, nl }
+}
+
+fn Parser.skip_digits(mut p: Parser) {
+    while std.text.is_ascii_digit(p.at(p.pos)) || p.at(p.pos) == '_' { p.pos += 1 }
+}
+
+fn Parser.scan_number(mut p: Parser) {
+    let mark = p.at(p.pos + 1)
+    if p.at(p.pos) == '0' && (mark == 'x' || mark == 'b' || mark == 'o') {
+        p.pos += 2
+        while std.text.is_ascii_hexdigit(p.at(p.pos)) || p.at(p.pos) == '_' { p.pos += 1 }
+        return
+    }
+    p.skip_digits()
+    if p.at(p.pos) == '.' {
+        p.pos += 1
+        p.skip_digits()
+    }
+    let e = p.at(p.pos)
+    if e == 'e' || e == 'E' {
+        let next = p.at(p.pos + 1)
+        let skip: u64 = if next == '+' || next == '-' { 2 } else { 1 }
+        if std.text.is_ascii_digit(p.at(p.pos + skip)) {
+            p.pos += skip
+            p.skip_digits()
+        }
+    }
+}
+
+/// Continues reading tokens from byte `at`.
+pub fn Parser.jump(mut p: Parser, at: u64) fails { Fault } {
+    p.pos = at
+    p.advance()?
+}
+
+pub fn Parser.is(p: Parser, s: str) -> bool {
+    p.tok.kind == .Punct && p.tok.end - p.tok.at == s.len() && p.looking_at(p.tok.at, s)
+}
+
+pub fn Parser.is_word(p: Parser, s: str) -> bool {
+    p.tok.kind == .Word && p.tok.end - p.tok.at == s.len() && p.looking_at(p.tok.at, s)
+}
+
+pub fn Parser.eat(mut p: Parser, s: str) -> bool fails { Fault } {
+    if !p.is(s) { return false }
+    p.advance()?
+    true
+}
+
+pub fn Parser.eat_word(mut p: Parser, s: str) -> bool fails { Fault } {
+    if !p.is_word(s) { return false }
+    p.advance()?
+    true
+}
+
+/// The current token as an error message names it.
+pub fn Parser.shown(p: Parser) -> str {
+    if p.tok.kind == .Eof { return "the end of the file" }
+    let s = p.slice(p.tok.at, p.tok.end)
+    "`$s`"
+}
+
+pub fn Parser.expect(mut p: Parser, s: str) fails { Fault } {
+    if !p.is(s) { fail p.error("expected `$s` but found ${p.shown()}", p.tok.at) }
+    p.advance()?
+}
+
+/// Takes a name (keywords included, as property names allow) and interns it.
+pub fn Parser.take_word(mut p: Parser) -> u32 fails { Fault } {
+    if p.tok.kind != .Word && p.tok.kind != .Private { fail p.error("expected a name but found ${p.shown()}", p.tok.at) }
+    let s = p.slice(p.tok.at, p.tok.end)
+    let id = p.a.intern(s)
+    p.advance()?
+    id
+}
+
+/// The text between `from` and `to` with its escapes resolved.
+pub fn Parser.unescape(p: Parser, from: u64, to: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let i = from
+    while i < to {
+        let c = p.src[i]
+        if c != '\\' {
+            out.push_byte(c)
+            i += 1
+            continue
+        }
+        let e = p.at(i + 1)
+        i += 2
+        if e == 'n' { out.push_byte('\n') }
+        else if e == 't' { out.push_byte('\t') }
+        else if e == 'r' { out.push_byte('\r') }
+        else if e == 'b' { out.push_byte(8) }
+        else if e == 'f' { out.push_byte(12) }
+        else if e == 'v' { out.push_byte(11) }
+        else if e == '0' { out.push_byte(0) }
+        else if e == '\n' { continue }
+        else if e == 'x' {
+            let _ = out.push_scalar(p.hex(i, 2))
+            i += 2
+        } else if e == 'u' && p.at(i) == '{' {
+            let end = i + 1
+            while end < to && p.src[end] != '}' { end += 1 }
+            let _ = out.push_scalar(p.hex(i + 1, end - i - 1))
+            i = end + 1
+        } else if e == 'u' {
+            let hi = p.hex(i, 4)
+            i += 4
+            if hi >= 0xD800 && hi < 0xDC00 && p.looking_at(i, "\\u") {
+                let lo = p.hex(i + 2, 4)
+                i += 6
+                hi = 0x10000 + ((hi - 0xD800) << 10) + (lo & 0x3FF)
+            }
+            let _ = out.push_scalar(hi)
+        } else {
+            out.push_byte(e)
+        }
+    }
+    out.into_str_lossy()
+}
+
+fn hex_digit(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { 0 }
+}
+
+fn Parser.hex(p: Parser, at: u64, n: u64) -> u32 {
+    let v: u32 = 0
+    for i in at..at + n { v = ((v & 0x0FFF_FFFF) << 4) | hex_digit(p.at(i)).to_u32() }
+    v
+}
+
+/// The value of the number written between `from` and `to`.
+pub fn Parser.number(p: Parser, from: u64, to: u64) -> f64 { parse_number(p.slice(from, to).replace("_", "")) }
+
+/// Reads a number the way `Number(text)` does for non-blank text; `NaN` when it is not one.
+pub fn parse_number(s: str) -> f64 {
+    if s.len() > 2 && s.byte(0) == '0' && std.text.is_ascii_alpha(s.byte(1)) && s.byte(1) != 'e' && s.byte(1) != 'E' {
+        let mark = s.byte(1)
+        let radix: f64 = if mark == 'x' { 16.0 } else if mark == 'o' { 8.0 } else if mark == 'b' { 2.0 } else { return std.f64.NAN }
+        let v: f64 = 0.0
+        for i in 2..s.len() {
+            if !std.text.is_ascii_hexdigit(s.byte(i)) { return std.f64.NAN }
+            v = v * radix + hex_digit(s.byte(i)).to_f64()
+        }
+        return v
+    }
+    // `parse_f64` also takes words such as `inf`, which are not numbers here.
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !std.text.is_ascii_digit(c) && c != '.' && c != '-' && c != '+' && c != 'e' && c != 'E' { return std.f64.NAN }
+    }
+    let t = if s.ends_with(".") { s[0..s.len() - 1].clone() } else if s.starts_with(".") { "0$s" } else { s.clone() }
+    std.num.parse_f64(t) ?? std.f64.NAN
+}

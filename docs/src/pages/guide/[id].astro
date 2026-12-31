@@ -1,0 +1,55 @@
+---
+import { getCollection, render } from "astro:content";
+import Base from "../../layouts/Base.astro";
+import { link } from "../../lib/site";
+
+export async function getStaticPaths() {
+  const pages = (await getCollection("guide")).sort((a, b) => a.data.order - b.data.order);
+  return pages.map((page, i) => ({ params: { id: page.id }, props: { page, pages, next: pages[i + 1] } }));
+}
+
+const { page, pages, next } = Astro.props;
+const { Content, headings } = await render(page);
+const parts = headings.filter((h) => h.depth === 2);
+---
+<Base title={`${page.data.title} | Orbita`} description={page.data.summary}>
+  <div class="layout">
+    <nav aria-label="Guide">
+      <ul>
+        {pages.map((p) => (
+          <li>
+            <a href={link(`/guide/${p.id}/`)} aria-current={p.id === page.id ? "page" : undefined}>{p.data.title}</a>
+            {p.id === page.id && parts.length > 1 && (
+              <ul>{parts.map((h) => <li><a href={`#${h.slug}`}>{h.text}</a></li>)}</ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    </nav>
+    <main>
+      <h1>{page.data.title}</h1>
+      <div class="prose"><Content /></div>
+      {next && <p class="next">Next: <a href={link(`/guide/${next.id}/`)}>{next.data.title}</a></p>}
+    </main>
+  </div>
+</Base>
+
+<style>
+  .layout { display: grid; grid-template-columns: 15rem minmax(0, 44rem); gap: 4rem; max-width: 72rem; margin: 0 auto; padding: 1rem 1.5rem 6rem; }
+  nav > ul { position: sticky; top: 1.5rem; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  nav li { padding: 0.3rem 0; }
+  nav a { text-decoration: none; }
+  nav a[aria-current] { font-weight: 600; }
+  nav ul ul { margin: 0.35rem 0 0.35rem; padding-left: 1rem; font-size: 0.9375rem; color: var(--soft); }
+  h1 { font-size: clamp(2rem, 4.5vw, 2.875rem); margin: 0 0 1.5rem; }
+  .prose :global(h2) { font-size: 1.5rem; margin: 2.75rem 0 0.75rem; }
+  .prose :global(:not(pre) > code) { background: #e4e9ee; border-radius: 4px; padding: 0.1em 0.35em; }
+  .prose :global(table) { border-collapse: collapse; width: 100%; }
+  .prose :global(th), .prose :global(td) { text-align: left; vertical-align: top; padding: 0.6rem 1rem 0.6rem 0; border-bottom: 1px solid var(--line); }
+  .next { margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+  @media (max-width: 52rem) {
+    .layout { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+    nav > ul { position: static; }
+  }
+</style>

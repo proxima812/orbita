@@ -1,0 +1,14 @@
+---
+import Base from "../layouts/Base.astro";
+import { link } from "../lib/site";
+---
+<Base title="Page not found | Orbita">
+  <main>
+    <h1>There is no page here</h1>
+    <p>The address may have changed. The <a href={link("/")}>home page</a> links to every part of the guide.</p>
+  </main>
+</Base>
+
+<style>
+  main { max-width: 72rem; margin: 0 auto; padding: 4rem 1.5rem; }
+</style>

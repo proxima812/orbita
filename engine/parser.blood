@@ -1,0 +1,1102 @@
+/// Statements and expressions: modern JavaScript as people write it in page frontmatter, with
+/// TypeScript annotations read and dropped.
+namespace orbita
+
+const MAX_NESTING: u64 = 160
+
+pub fn Parser.push(mut p: Parser, n: Node, pos: u32) -> u32 { p.a.add(n, pos) }
+
+fn Parser.enter(mut p: Parser) fails { Fault } {
+    p.depth += 1
+    if p.depth > MAX_NESTING { fail p.error("this code is nested too deeply", p.tok.at) }
+}
+
+/// Parses every statement up to the end of the source.
+pub fn Parser.program(mut p: Parser) -> Ids fails { Fault } {
+    p.advance()?
+    let out: Vec<u32> = []
+    while p.tok.kind != .Eof {
+        let s = p.statement()?
+        if s != 0 { out.push(s) }
+    }
+    p.a.list(out)
+}
+
+fn Parser.end_statement(mut p: Parser) fails { Fault } {
+    if p.eat(";")? { return }
+    if p.tok.kind == .Eof || p.is("}") || p.tok.nl { return }
+    fail p.error("unexpected ${p.shown()}", p.tok.at)
+}
+
+/// The token after the current one; the parser does not move.
+fn Parser.peek_tok(mut p: Parser) -> Tok fails { Fault } {
+    let pos = p.pos
+    let tok = p.tok
+    p.advance()?
+    let next = p.tok
+    p.pos = pos
+    p.tok = tok
+    next
+}
+
+pub fn Parser.statement(mut p: Parser) -> u32 fails { Fault } {
+    p.enter()?
+    let r = p.statement_inner()?
+    p.depth -= 1
+    r
+}
+
+fn Parser.statement_inner(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    if p.is("{") { return p.block()? }
+    if p.eat(";")? { return 0 }
+    if p.tok.kind != .Word { return p.expr_statement()? }
+    let word = p.slice(p.tok.at, p.tok.end)
+    match word {
+        "const" | "let" | "var" => {
+            let d = p.declaration()?
+            p.end_statement()?
+            d
+        }
+        "function" => p.function_decl()?
+        "async" => {
+            let next = p.peek_tok()?
+            if !next.nl && p.looking_at(next.at, "function") {
+                p.advance()?
+                p.function_decl()?
+            } else {
+                p.expr_statement()?
+            }
+        }
+        "return" => {
+            p.advance()?
+            let v: u32 = 0
+            if !(p.is(";") || p.is("}") || p.tok.nl || p.tok.kind == .Eof) { v = p.expression()? }
+            p.end_statement()?
+            p.push(.Return(v), pos)
+        }
+        "if" => {
+            p.advance()?
+            let cond = p.condition()?
+            let yes = p.statement()?
+            let no: u32 = 0
+            if p.eat_word("else")? { no = p.statement()? }
+            p.push(.If(cond, yes, no), pos)
+        }
+        "for" => p.for_statement()?
+        "while" => {
+            p.advance()?
+            let cond = p.condition()?
+            let body = p.statement()?
+            p.push(.While(cond, body), pos)
+        }
+        "do" => {
+            p.advance()?
+            let body = p.statement()?
+            if !p.eat_word("while")? { fail p.error("expected `while` after a `do` block", p.tok.at) }
+            let cond = p.condition()?
+            let _ = p.eat(";")?
+            p.push(.DoWhile(body, cond), pos)
+        }
+        "break" => {
+            p.advance()?
+            p.end_statement()?
+            p.push(.Break, pos)
+        }
+        "continue" => {
+            p.advance()?
+            p.end_statement()?
+            p.push(.Continue, pos)
+        }
+        "throw" => {
+            p.advance()?
+            let v = p.expression()?
+            p.end_statement()?
+            p.push(.Throw(v), pos)
+        }
+        "try" => p.try_statement()?
+        "switch" => p.switch_statement()?
+        "import" => {
+            let next = p.peek_tok()?
+            if p.looking_at(next.at, ".") || p.looking_at(next.at, "(") { p.expr_statement()? } else { p.import_statement()? }
+        }
+        "export" => p.export_statement()?
+        "interface" => {
+            while !p.is("{") && p.tok.kind != .Eof { p.advance()? }
+            p.skip_balanced()?
+            0
+        }
+        "type" => {
+            let next = p.peek_tok()?
+            if next.kind != .Word { return p.expr_statement()? }
+            p.advance()?
+            p.advance()?
+            if p.is("<") { p.skip_type_args()? }
+            p.expect("=")?
+            p.skip_type()?
+            let _ = p.eat(";")?
+            0
+        }
+        "class" => fail p.error("classes are not supported; use a function that returns an object", p.tok.at)
+        _ => p.expr_statement()?
+    }
+}
+
+fn Parser.condition(mut p: Parser) -> u32 fails { Fault } {
+    p.expect("(")?
+    let e = p.expression()?
+    p.expect(")")?
+    e
+}
+
+fn Parser.expr_statement(mut p: Parser) -> u32 fails { Fault } {
+    let e = p.expression()?
+    p.end_statement()?
+    e
+}
+
+pub fn Parser.block(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    let open = p.tok.at
+    p.expect("{")?
+    let out: Vec<u32> = []
+    while !p.is("}") {
+        if p.tok.kind == .Eof { fail p.error("this block is never closed", open) }
+        let s = p.statement()?
+        if s != 0 { out.push(s) }
+    }
+    p.advance()?
+    let ids = p.a.list(out)
+    p.push(.Block(ids), pos)
+}
+
+/// `const a = 1, { b } = c` without the trailing semicolon.
+fn Parser.declaration(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    let mutable = !p.is_word("const")
+    p.advance()?
+    let out: Vec<u32> = []
+    while true {
+        let at = p.here()
+        let target = p.pattern()?
+        let _ = p.eat("!")?
+        if p.eat(":")? { p.skip_type()? }
+        let init: u32 = 0
+        if p.eat("=")? { init = p.assignment()? }
+        out.push(p.push(.Let(target, init, mutable), at))
+        if !p.eat(",")? { break }
+    }
+    if out.len() == 1 { return out[0] }
+    let ids = p.a.list(out)
+    p.push(.Decls(ids), pos)
+}
+
+fn Parser.function_decl(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    p.advance()?
+    let _ = p.eat("*")?
+    let name = p.take_word()?
+    let f = p.function_rest(name)?
+    p.push(.FuncDecl(name, f), pos)
+}
+
+/// Parameters, an optional return type and a `{ .. }` body.
+fn Parser.function_rest(mut p: Parser, name: u32) -> u32 fails { Fault } {
+    let pos = p.here()
+    if p.is("<") { p.skip_type_args()? }
+    let params = p.params()?
+    if p.eat(":")? { p.skip_type()? }
+    let body = p.block()?
+    let id = p.a.funcs.len().to_u32()
+    p.a.funcs.push(FnDef { name, params, body, is_expr: false })
+    p.push(.Func(id), pos)
+}
+
+fn Parser.params(mut p: Parser) -> Ids fails { Fault } {
+    p.expect("(")?
+    let out: Vec<u32> = []
+    while !p.is(")") {
+        let pos = p.here()
+        if p.eat("...")? {
+            let t = p.pattern()?
+            if p.eat(":")? { p.skip_type()? }
+            out.push(p.push(.PatRest(t), pos))
+        } else {
+            let t = p.pattern()?
+            let _ = p.eat("?")?
+            if p.eat(":")? { p.skip_type()? }
+            out.push(p.with_default(t, pos)?)
+        }
+        if !p.eat(",")? { break }
+    }
+    p.expect(")")?
+    p.a.list(out)
+}
+
+/// Wraps `target` when `= value` follows it.
+fn Parser.with_default(mut p: Parser, target: u32, pos: u32) -> u32 fails { Fault } {
+    if !p.eat("=")? { return target }
+    let d = p.assignment()?
+    p.push(.PatDefault(target, d), pos)
+}
+
+/// A binding: a name, `{ a, b: c = 1, ...rest }` or `[a, , b]`.
+pub fn Parser.pattern(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    if p.eat("{")? {
+        let out: Vec<u32> = []
+        while !p.is("}") {
+            let at = p.here()
+            if p.eat("...")? {
+                let t = p.pattern()?
+                out.push(p.push(.PatRest(t), at))
+            } else {
+                let (key, computed, plain) = p.prop_key()?
+                let target: u32 = 0
+                if p.eat(":")? {
+                    target = p.pattern()?
+                } else if plain is .Some(name) {
+                    target = p.push(.Ident(name), at)
+                } else {
+                    fail p.error("expected `:` after this key", p.tok.at)
+                }
+                target = p.with_default(target, at)?
+                out.push(p.push(.Prop(key, target, computed), at))
+            }
+            if !p.eat(",")? { break }
+        }
+        p.expect("}")?
+        let ids = p.a.list(out)
+        return p.push(.PatObject(ids), pos)
+    }
+    if p.eat("[")? {
+        let out: Vec<u32> = []
+        while !p.is("]") {
+            let at = p.here()
+            if p.eat(",")? {
+                out.push(0)
+                continue
+            }
+            if p.eat("...")? {
+                let t = p.pattern()?
+                out.push(p.push(.PatRest(t), at))
+            } else {
+                let t = p.pattern()?
+                out.push(p.with_default(t, at)?)
+            }
+            if !p.eat(",")? { break }
+        }
+        p.expect("]")?
+        let ids = p.a.list(out)
+        return p.push(.PatArray(ids), pos)
+    }
+    let name = p.take_word()?
+    p.push(.Ident(name), pos)
+}
+
+/// An object key: its node, whether it was `[computed]`, and its name when it is a plain word.
+fn Parser.prop_key(mut p: Parser) -> (u32, bool, Option<u32>) fails { Fault } {
+    let pos = p.here()
+    if p.eat("[")? {
+        let k = p.assignment()?
+        p.expect("]")?
+        return (k, true, .None)
+    }
+    if p.tok.kind == .Str || p.tok.kind == .Num {
+        let text = if p.tok.kind == .Str { p.unescape(p.tok.at + 1, p.tok.end - 1) } else { num_text(p.number(p.tok.at, p.tok.end)) }
+        let id = p.a.intern(text)
+        p.advance()?
+        return (p.push(.Str(id), pos), false, .None)
+    }
+    let name = p.take_word()?
+    (p.push(.Str(name), pos), false, .Some(name))
+}
+
+fn Parser.at_declaration(p: Parser) -> bool { p.is_word("const") || p.is_word("let") || p.is_word("var") }
+
+fn Parser.for_statement(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    p.advance()?
+    let _ = p.eat_word("await")?
+    p.expect("(")?
+    let init: u32 = 0
+    if p.at_declaration() {
+        let at = p.tok.at
+        let mutable = !p.is_word("const")
+        p.advance()?
+        let lp = p.here()
+        let target = p.pattern()?
+        let of = p.is_word("of")
+        if of || p.is_word("in") {
+            p.advance()?
+            let bind = p.push(.Let(target, 0, mutable), lp)
+            let iter = p.expression()?
+            p.expect(")")?
+            let body = p.statement()?
+            let n: Node = if of { .ForOf(bind, iter, body) } else { .ForIn(bind, iter, body) }
+            return p.push(n, pos)
+        }
+        p.jump(at)?
+        init = p.declaration()?
+    } else if !p.is(";") {
+        init = p.expression()?
+    }
+    p.expect(";")?
+    let cond: u32 = 0
+    if !p.is(";") { cond = p.expression()? }
+    p.expect(";")?
+    let step: u32 = 0
+    if !p.is(")") { step = p.expression()? }
+    p.expect(")")?
+    let body = p.statement()?
+    let ids = p.a.list([init, cond, step])
+    p.push(.For(ids, body), pos)
+}
+
+fn Parser.try_statement(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    p.advance()?
+    let body = p.block()?
+    let bind: u32 = 0
+    let handler: u32 = 0
+    let last: u32 = 0
+    if p.eat_word("catch")? {
+        if p.eat("(")? {
+            bind = p.pattern()?
+            if p.eat(":")? { p.skip_type()? }
+            p.expect(")")?
+        }
+        handler = p.block()?
+    }
+    if p.eat_word("finally")? { last = p.block()? }
+    if handler == 0 && last == 0 { fail p.error("`try` needs a `catch` or a `finally`", p.tok.at) }
+    p.push(.Try(body, bind, handler, last), pos)
+}
+
+fn Parser.switch_statement(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    let open = p.tok.at
+    p.advance()?
+    let on = p.condition()?
+    p.expect("{")?
+    let cases: Vec<u32> = []
+    while !p.eat("}")? {
+        let at = p.here()
+        let cond: u32 = 0
+        if p.eat_word("case")? {
+            cond = p.expression()?
+        } else if !p.eat_word("default")? {
+            fail p.error("expected `case` or `default`", p.tok.at)
+        }
+        p.expect(":")?
+        let body: Vec<u32> = []
+        while !p.is_word("case") && !p.is_word("default") && !p.is("}") {
+            if p.tok.kind == .Eof { fail p.error("this `switch` is never closed", open) }
+            let s = p.statement()?
+            if s != 0 { body.push(s) }
+        }
+        let ids = p.a.list(body)
+        cases.push(p.push(.Case(cond, ids), at))
+    }
+    let ids = p.a.list(cases)
+    p.push(.Switch(on, ids), pos)
+}
+
+fn Parser.take_string(mut p: Parser) -> str fails { Fault } {
+    if p.tok.kind != .Str { fail p.error("expected a quoted path but found ${p.shown()}", p.tok.at) }
+    let s = p.unescape(p.tok.at + 1, p.tok.end - 1)
+    p.advance()?
+    s
+}
+
+fn Parser.import_statement(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    p.advance()?
+    if p.tok.kind == .Str {
+        let from = p.take_string()?
+        p.end_statement()?
+        p.imports.push(Import { from, imported: "", local: 0, pos })
+        return 0
+    }
+    let type_only = false
+    if p.is_word("type") {
+        let next = p.peek_tok()?
+        if !p.looking_at(next.at, "from") && !p.looking_at(next.at, ",") {
+            type_only = true
+            p.advance()?
+        }
+    }
+    let found: Vec<(str, u32)> = []
+    while true {
+        if p.eat("{")? {
+            while !p.is("}") {
+                let skip = false
+                if p.is_word("type") {
+                    let next = p.peek_tok()?
+                    if next.kind == .Word && !p.looking_at(next.at, "as ") {
+                        skip = true
+                        p.advance()?
+                    }
+                }
+                let name = p.take_word()?
+                let local = name
+                if p.eat_word("as")? { local = p.take_word()? }
+                if !skip { found.push((p.a.text(name).to_owned(), local)) }
+                if !p.eat(",")? { break }
+            }
+            p.expect("}")?
+        } else if p.eat("*")? {
+            if !p.eat_word("as")? { fail p.error("expected `as` after `*`", p.tok.at) }
+            let local = p.take_word()?
+            found.push(("*", local))
+        } else {
+            let local = p.take_word()?
+            found.push(("default", local))
+        }
+        if !p.eat(",")? { break }
+    }
+    if !p.eat_word("from")? { fail p.error("expected `from` but found ${p.shown()}", p.tok.at) }
+    let from = p.take_string()?
+    // `with { type: "json" }`
+    if p.eat_word("with")? { p.skip_balanced()? }
+    p.end_statement()?
+    if !type_only {
+        for f in found { p.imports.push(Import { from: from.clone(), imported: f.0.clone(), local: f.1, pos }) }
+    }
+    0
+}
+
+fn Parser.export_statement(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    p.advance()?
+    if p.eat_word("default")? {
+        let e = p.assignment()?
+        p.end_statement()?
+        return p.push(.ExportDefault(e), pos)
+    }
+    if p.eat("{")? {
+        while !p.is("}") {
+            let local = p.take_word()?
+            let name = local
+            if p.eat_word("as")? { name = p.take_word()? }
+            p.exports.push((name, local))
+            if !p.eat(",")? { break }
+        }
+        p.expect("}")?
+        p.end_statement()?
+        return 0
+    }
+    let s = p.statement()?
+    p.note_exports(s)
+    s
+}
+
+/// Records every name a declaration or pattern binds as an export.
+fn Parser.note_exports(mut p: Parser, id: u32) {
+    match p.a.node(id) {
+        .Let(t, _, _) | .Prop(_, t, _) | .PatDefault(t, _) | .PatRest(t) => p.note_exports(t)
+        .Decls(ids) | .PatObject(ids) | .PatArray(ids) => {
+            for i in 0..ids.n { p.note_exports(p.a.item(ids, i)) }
+        }
+        .FuncDecl(name, _) | .Ident(name) => p.exports.push((name, name))
+        _ => {}
+    }
+}
+
+// Expressions
+
+pub fn Parser.expression(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    let first = p.assignment()?
+    if !p.is(",") { return first }
+    let out: Vec<u32> = [first]
+    while p.eat(",")? { out.push(p.assignment()?) }
+    let ids = p.a.list(out)
+    p.push(.Seq(ids), pos)
+}
+
+/// Whether the `(` under the cursor opens an arrow function's parameters.
+fn Parser.arrow_ahead(mut p: Parser) -> bool {
+    let pos = p.pos
+    let tok = p.tok
+    let depth = p.depth
+    let yes = try {
+        p.skip_balanced()?
+        if p.is(":") {
+            p.advance()?
+            p.skip_type()?
+        }
+        p.is("=>")
+    } catch { Fault { .. } => false }
+    p.pos = pos
+    p.tok = tok
+    p.depth = depth
+    yes
+}
+
+fn Parser.arrow(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    let params = Ids { at: 0, n: 0 }
+    if p.is("(") {
+        params = p.params()?
+        if p.eat(":")? { p.skip_type()? }
+    } else {
+        let name = p.take_word()?
+        let one = p.push(.Ident(name), pos)
+        params = p.a.list([one])
+    }
+    p.expect("=>")?
+    let is_expr = !p.is("{")
+    let body = if is_expr { p.assignment()? } else { p.block()? }
+    let id = p.a.funcs.len().to_u32()
+    p.a.funcs.push(FnDef { name: 0, params, body, is_expr })
+    p.push(.Func(id), pos)
+}
+
+pub fn Parser.assignment(mut p: Parser) -> u32 fails { Fault } {
+    p.enter()?
+    let r = p.assignment_inner()?
+    p.depth -= 1
+    r
+}
+
+fn Parser.assign_op(p: Parser) -> Option<BinOp> {
+    if p.tok.kind != .Punct { return .None }
+    let s = p.slice(p.tok.at, p.tok.end)
+    match s {
+        "+=" => .Some(.Add)
+        "-=" => .Some(.Sub)
+        "*=" => .Some(.Mul)
+        "/=" => .Some(.Div)
+        "%=" => .Some(.Mod)
+        "**=" => .Some(.Pow)
+        "|=" => .Some(.BitOr)
+        "&=" => .Some(.BitAnd)
+        "^=" => .Some(.BitXor)
+        "<<=" => .Some(.Shl)
+        ">>=" => .Some(.Shr)
+        _ => .None
+    }
+}
+
+fn Parser.assignment_inner(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    if p.is_word("async") {
+        let next = p.peek_tok()?
+        if !next.nl && p.looking_at(next.at, "function") {
+            p.advance()?
+        } else if !next.nl && (next.kind == .Word || p.looking_at(next.at, "(")) {
+            p.advance()?
+            return p.arrow()?
+        }
+    }
+    if p.tok.kind == .Word {
+        let next = p.peek_tok()?
+        if next.kind == .Punct && p.looking_at(next.at, "=>") { return p.arrow()? }
+    }
+    if p.is("(") && p.arrow_ahead() { return p.arrow()? }
+    let left = p.conditional()?
+    if p.tok.kind != .Punct { return left }
+    if p.is("=") {
+        let target = p.to_pattern(left)?
+        p.advance()?
+        let v = p.assignment()?
+        return p.push(.Assign(target, v), pos)
+    }
+    let logic: Option<LogicOp> = if p.is("&&=") { .Some(.And) } else if p.is("||=") { .Some(.Or) } else if p.is("??=") { .Some(.Nullish) } else { .None }
+    if logic is .Some(op) {
+        p.advance()?
+        let v = p.assignment()?
+        return p.push(.AssignLogic(op, left, v), pos)
+    }
+    if p.assign_op() is .Some(op) {
+        p.advance()?
+        let v = p.assignment()?
+        return p.push(.AssignOp(op, left, v), pos)
+    }
+    left
+}
+
+/// Rereads `[a, b]` or `{ a, b }` as the pattern on the left of an assignment.
+fn Parser.to_pattern(mut p: Parser, id: u32) -> u32 fails { Fault } {
+    let pos = p.a.pos[id.to_u64()]
+    match p.a.node(id) {
+        .Array(ids) => {
+            let out: Vec<u32> = []
+            for i in 0..ids.n { out.push(p.to_pattern(p.a.item(ids, i))?) }
+            let list = p.a.list(out)
+            p.push(.PatArray(list), pos)
+        }
+        .Object(ids) => {
+            let out: Vec<u32> = []
+            for i in 0..ids.n { out.push(p.to_pattern(p.a.item(ids, i))?) }
+            let list = p.a.list(out)
+            p.push(.PatObject(list), pos)
+        }
+        .Prop(k, v, c) => {
+            let t = p.to_pattern(v)?
+            p.push(.Prop(k, t, c), pos)
+        }
+        .Spread(e) => {
+            let t = p.to_pattern(e)?
+            p.push(.PatRest(t), pos)
+        }
+        .Assign(t, v) => p.push(.PatDefault(t, v), pos)
+        .Ident(_) | .Nop | .PatArray(_) | .PatObject(_) => id
+        .Member(_, _, _) | .Index(_, _, _) => id
+        _ => fail fault("this cannot be assigned to", pos)
+    }
+}
+
+fn Parser.conditional(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    let cond = p.binary(0)?
+    if !p.eat("?")? { return cond }
+    let yes = p.assignment()?
+    p.expect(":")?
+    let no = p.assignment()?
+    p.push(.Cond(cond, yes, no), pos)
+}
+
+@derive(Copy)
+enum Infix { Bin(BinOp), Log(LogicOp) }
+
+/// The operator under the cursor and how tightly it binds.
+fn Parser.infix(p: Parser) -> Option<(u8, Infix)> {
+    if p.is_word("in") { return .Some((7, .Bin(.In))) }
+    if p.is_word("instanceof") { return .Some((7, .Bin(.InstanceOf))) }
+    if p.tok.kind != .Punct { return .None }
+    let s = p.slice(p.tok.at, p.tok.end)
+    match s {
+        "??" => .Some((1, .Log(.Nullish)))
+        "||" => .Some((1, .Log(.Or)))
+        "&&" => .Some((2, .Log(.And)))
+        "|" => .Some((3, .Bin(.BitOr)))
+        "^" => .Some((4, .Bin(.BitXor)))
+        "&" => .Some((5, .Bin(.BitAnd)))
+        "===" => .Some((6, .Bin(.Eq)))
+        "!==" => .Some((6, .Bin(.Ne)))
+        "==" => .Some((6, .Bin(.EqLoose)))
+        "!=" => .Some((6, .Bin(.NeLoose)))
+        "<" => .Some((7, .Bin(.Lt)))
+        "<=" => .Some((7, .Bin(.Le)))
+        ">" => .Some((7, .Bin(.Gt)))
+        ">=" => .Some((7, .Bin(.Ge)))
+        "<<" => .Some((8, .Bin(.Shl)))
+        ">>" => .Some((8, .Bin(.Shr)))
+        "+" => .Some((9, .Bin(.Add)))
+        "-" => .Some((9, .Bin(.Sub)))
+        "*" => .Some((10, .Bin(.Mul)))
+        "/" => .Some((10, .Bin(.Div)))
+        "%" => .Some((10, .Bin(.Mod)))
+        "**" => .Some((11, .Bin(.Pow)))
+        _ => .None
+    }
+}
+
+fn Parser.binary(mut p: Parser, min: u8) -> u32 fails { Fault } {
+    let pos = p.here()
+    let left = p.unary()?
+    while true {
+        if (p.is_word("as") || p.is_word("satisfies")) && !p.tok.nl {
+            p.advance()?
+            p.skip_type()?
+            continue
+        }
+        let .Some(found) = p.infix() else { break }
+        let (prec, op) = found
+        if prec <= min { break }
+        p.advance()?
+        match op {
+            .Bin(b) => {
+                // `**` groups to the right, everything else to the left.
+                let floor = if b == .Pow { prec - 1 } else { prec }
+                let right = p.binary(floor)?
+                left = p.push(.Binary(b, left, right), pos)
+            }
+            .Log(l) => {
+                let right = p.binary(prec)?
+                left = p.push(.Logic(l, left, right), pos)
+            }
+        }
+    }
+    left
+}
+
+fn Parser.unary(mut p: Parser) -> u32 fails { Fault } {
+    p.enter()?
+    let r = p.unary_inner()?
+    p.depth -= 1
+    r
+}
+
+fn Parser.unary_op(p: Parser) -> Option<UnaryOp> {
+    if p.is("!") { .Some(.Not) } else if p.is("-") { .Some(.Neg) } else if p.is("+") { .Some(.Plus) } else if p.is("~") { .Some(.BitNot) } else if p.is_word("typeof") { .Some(.TypeOf) } else if p.is_word("void") { .Some(.Void) } else if p.is_word("delete") { .Some(.Delete) } else { .None }
+}
+
+fn Parser.unary_inner(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    if p.unary_op() is .Some(op) {
+        p.advance()?
+        let e = p.unary()?
+        return p.push(.Unary(op, e), pos)
+    }
+    // Every value here is already settled, so `await` has nothing to wait for.
+    if p.eat_word("await")? { return p.unary()? }
+    if p.is("++") || p.is("--") {
+        let by: f64 = if p.is("++") { 1.0 } else { -1.0 }
+        p.advance()?
+        let e = p.unary()?
+        return p.push(.Update(e, by, true), pos)
+    }
+    let e = p.postfix()?
+    if (p.is("++") || p.is("--")) && !p.tok.nl {
+        let by: f64 = if p.is("++") { 1.0 } else { -1.0 }
+        p.advance()?
+        return p.push(.Update(e, by, false), pos)
+    }
+    e
+}
+
+/// Comma-separated values with `...spread`, up to and including `close`.
+fn Parser.values(mut p: Parser, close: str) -> Ids fails { Fault } {
+    let out: Vec<u32> = []
+    while !p.is(close) {
+        let pos = p.here()
+        if p.eat(",")? {
+            out.push(0)
+            continue
+        }
+        if p.eat("...")? {
+            let e = p.assignment()?
+            out.push(p.push(.Spread(e), pos))
+        } else {
+            out.push(p.assignment()?)
+        }
+        if !p.eat(",")? { break }
+    }
+    p.expect(close)?
+    p.a.list(out)
+}
+
+fn Parser.arguments(mut p: Parser) -> Ids fails { Fault } {
+    p.expect("(")?
+    p.values(")")?
+}
+
+/// `f<T>(x)`: skips the type arguments when a call follows them, otherwise moves nothing.
+fn Parser.skip_call_types(mut p: Parser) -> bool {
+    let pos = p.pos
+    let tok = p.tok
+    let depth = p.depth
+    let yes = try {
+        p.skip_type_args()?
+        p.is("(")
+    } catch { Fault { .. } => false }
+    p.depth = depth
+    if !yes {
+        p.pos = pos
+        p.tok = tok
+    }
+    yes
+}
+
+fn Parser.postfix(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    let e: u32 = 0
+    if p.eat_word("new")? {
+        let at = p.here()
+        let name = p.take_word()?
+        e = p.push(.Ident(name), at)
+        while p.eat(".")? {
+            let m = p.take_word()?
+            e = p.push(.Member(e, m, false), at)
+        }
+        if p.is("<") { let _ = p.skip_call_types() }
+        let args = if p.is("(") { p.arguments()? } else { Ids { at: 0, n: 0 } }
+        e = p.push(.New(e, args), pos)
+    } else {
+        e = p.primary()?
+    }
+    let optional = false
+    while true {
+        let at = p.here()
+        if p.eat(".")? {
+            let name = p.take_word()?
+            e = p.push(.Member(e, name, false), at)
+        } else if p.eat("?.")? {
+            optional = true
+            if p.is("(") {
+                let args = p.arguments()?
+                e = p.push(.Call(e, args, true), at)
+            } else if p.eat("[")? {
+                let i = p.expression()?
+                p.expect("]")?
+                e = p.push(.Index(e, i, true), at)
+            } else {
+                let name = p.take_word()?
+                e = p.push(.Member(e, name, true), at)
+            }
+        } else if p.eat("[")? {
+            let i = p.expression()?
+            p.expect("]")?
+            e = p.push(.Index(e, i, false), at)
+        } else if p.is("(") {
+            let args = p.arguments()?
+            e = p.push(.Call(e, args, false), at)
+        } else if p.is("!") && !p.tok.nl {
+            // The non-null `x!`; `x != y` and `x !== y` are tokens of their own.
+            p.advance()?
+        } else if p.is("<") {
+            if !p.skip_call_types() { break }
+        } else if p.tok.kind == .Tick {
+            fail p.error("tagged templates are not supported", p.tok.at)
+        } else {
+            break
+        }
+    }
+    if optional { e = p.push(.Chain(e), pos) }
+    e
+}
+
+fn Parser.function_expr(mut p: Parser) -> u32 fails { Fault } {
+    p.advance()?
+    let name: u32 = 0
+    if p.tok.kind == .Word { name = p.take_word()? }
+    p.function_rest(name)?
+}
+
+/// Moves past the current token and adds `n` for it.
+fn Parser.leaf(mut p: Parser, n: Node) -> u32 fails { Fault } {
+    let pos = p.here()
+    p.advance()?
+    p.push(n, pos)
+}
+
+fn Parser.primary(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    let t = p.tok
+    match t.kind {
+        .Num => p.leaf(.Num(p.number(t.at, t.end)))?
+        .Str => {
+            let id = p.a.intern(p.unescape(t.at + 1, t.end - 1))
+            p.leaf(.Str(id))?
+        }
+        .Tick => p.template()?
+        .Word => {
+            let w = p.slice(t.at, t.end)
+            match w {
+                "true" => p.leaf(.Bool(true))?
+                "false" => p.leaf(.Bool(false))?
+                "null" => p.leaf(.Null)?
+                "undefined" => p.leaf(.Undefined)?
+                "function" => p.function_expr()?
+                "class" => fail p.error("classes are not supported; use a function that returns an object", t.at)
+                _ => {
+                    let name = p.a.intern(w)
+                    p.leaf(.Ident(name))?
+                }
+            }
+        }
+        .Punct => {
+            if p.eat("(")? {
+                let e = p.expression()?
+                p.expect(")")?
+                return e
+            }
+            if p.eat("[")? {
+                let ids = p.values("]")?
+                return p.push(.Array(ids), pos)
+            }
+            if p.is("{") { return p.object()? }
+            if p.is("/") || p.is("/=") { return p.regex()? }
+            if p.is("<") {
+                p.pos = t.at
+                let m = p.element()?
+                p.advance()?
+                return m
+            }
+            fail p.error("unexpected ${p.shown()}", t.at)
+        }
+        _ => fail p.error("unexpected ${p.shown()}", t.at)
+    }
+}
+
+fn Parser.object(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    p.advance()?
+    let out: Vec<u32> = []
+    while !p.is("}") {
+        let at = p.here()
+        if p.eat("...")? {
+            let e = p.assignment()?
+            out.push(p.push(.Spread(e), at))
+        } else {
+            if p.is_word("async") {
+                let next = p.peek_tok()?
+                if next.kind == .Word { p.advance()? }
+            }
+            let (key, computed, plain) = p.prop_key()?
+            let v: u32 = 0
+            if p.eat(":")? {
+                v = p.assignment()?
+            } else if p.is("(") || p.is("<") {
+                v = p.function_rest(plain ?? 0)?
+            } else if plain is .Some(name) {
+                v = p.push(.Ident(name), at)
+                // `{ a = 1 }` only makes sense on the left of an assignment.
+                if p.eat("=")? {
+                    let d = p.assignment()?
+                    v = p.push(.Assign(v, d), at)
+                }
+            } else {
+                fail p.error("expected `:` after this key", p.tok.at)
+            }
+            out.push(p.push(.Prop(key, v, computed), at))
+        }
+        if !p.eat(",")? { break }
+    }
+    p.expect("}")?
+    let ids = p.a.list(out)
+    p.push(.Object(ids), pos)
+}
+
+fn Parser.regex(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    let from = p.tok.at + 1
+    let i = from
+    let in_class = false
+    while true {
+        let c = p.at(i)
+        if i >= p.src.len() || c == '\n' { fail p.error("this regular expression is never closed", from - 1) }
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '[' { in_class = true } else if c == ']' { in_class = false } else if c == '/' && !in_class { break }
+        i += 1
+    }
+    let end = i + 1
+    while is_word_byte(p.at(end)) { end += 1 }
+    let body = p.a.intern(p.slice(from, i))
+    let flags = p.a.intern(p.slice(i + 1, end))
+    p.jump(end)?
+    p.push(.Regex(body, flags), pos)
+}
+
+/// A template literal; the current token is its opening backtick. The parts are `Str` nodes
+/// and expressions in reading order.
+pub fn Parser.template(mut p: Parser) -> u32 fails { Fault } {
+    let pos = p.here()
+    let open = p.tok.at
+    let parts: Vec<u32> = []
+    let i = open + 1
+    let from = i
+    while true {
+        if i >= p.src.len() { fail p.error("this template literal is never closed", open) }
+        let c = p.src[i]
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        let hole = c == '$' && p.at(i + 1) == '{'
+        if c != '`' && !hole {
+            i += 1
+            continue
+        }
+        if i > from {
+            let id = p.a.intern(p.unescape(from, i))
+            parts.push(p.push(.Str(id), pos))
+        }
+        if !hole { break }
+        p.jump(i + 2)?
+        parts.push(p.expression()?)
+        if !p.is("}") { fail p.error("expected `}` but found ${p.shown()}", p.tok.at) }
+        i = p.tok.end
+        from = i
+    }
+    p.jump(i + 1)?
+    let ids = p.a.list(parts)
+    p.push(.Template(ids), pos)
+}
+
+// Types: read past, never kept
+
+/// Skips one bracketed group, whatever is inside.
+pub fn Parser.skip_balanced(mut p: Parser) fails { Fault } {
+    let at = p.tok.at
+    let open: u64 = 0
+    while true {
+        if p.tok.kind == .Eof { fail p.error("this bracket is never closed", at) }
+        if p.tok.kind == .Tick {
+            let _ = p.template()?
+            continue
+        }
+        if p.is("(") || p.is("[") || p.is("{") { open += 1 }
+        if p.is(")") || p.is("]") || p.is("}") {
+            if open == 0 { fail p.error("unexpected ${p.shown()}", p.tok.at) }
+            open -= 1
+        }
+        p.advance()?
+        if open == 0 { return }
+    }
+}
+
+fn Parser.at_close_angle(p: Parser) -> bool { p.tok.kind == .Punct && p.at(p.tok.at) == '>' }
+
+pub fn Parser.skip_type_args(mut p: Parser) fails { Fault } {
+    p.expect("<")?
+    while !p.at_close_angle() {
+        p.skip_type()?
+        if p.eat("=")? { p.skip_type()? }
+        if !p.eat(",")? { break }
+    }
+    if !p.at_close_angle() { fail p.error("expected `>` but found ${p.shown()}", p.tok.at) }
+    // Closes one `>` even when the lexer glued several together.
+    p.jump(p.tok.at + 1)?
+}
+
+pub fn Parser.skip_type(mut p: Parser) fails { Fault } {
+    p.enter()?
+    if p.is("|") || p.is("&") { p.advance()? }
+    while true {
+        p.skip_type_atom()?
+        if p.is("|") || p.is("&") || p.is_word("is") {
+            p.advance()?
+            continue
+        }
+        if p.is_word("extends") && !p.tok.nl {
+            p.advance()?
+            p.skip_type()?
+            if p.eat("?")? {
+                p.skip_type()?
+                p.expect(":")?
+                p.skip_type()?
+            }
+        }
+        break
+    }
+    p.depth -= 1
+}
+
+fn Parser.skip_type_atom(mut p: Parser) fails { Fault } {
+    while p.is_word("keyof") || p.is_word("typeof") || p.is_word("readonly") || p.is_word("infer") || p.is_word("asserts") { p.advance()? }
+    if p.is("(") {
+        p.skip_balanced()?
+        if p.eat("=>")? {
+            p.skip_type()?
+            return
+        }
+    } else if p.is("{") || p.is("[") {
+        p.skip_balanced()?
+    } else if p.tok.kind == .Tick {
+        let _ = p.template()?
+    } else if p.tok.kind == .Str || p.tok.kind == .Num {
+        p.advance()?
+    } else {
+        let _ = p.take_word()?
+        while p.eat(".")? { let _ = p.take_word()? }
+        if p.is("<") { p.skip_type_args()? }
+    }
+    while p.is("[") && !p.tok.nl { p.skip_balanced()? }
+}

@@ -1,0 +1,29 @@
+---
+// One planet per page of the guide, each a little further out than the last.
+const { count } = Astro.props;
+const rings = Array.from({ length: count }, (_, i) => {
+  const r = 46 + i * 24;
+  const angle = i * 2.1 + 0.6;
+  return { r, x: (200 + r * Math.cos(angle)).toFixed(1), y: (200 + r * Math.sin(angle)).toFixed(1), size: 5 + (i % 3) * 2 };
+});
+---
+<svg viewBox="0 0 400 400" aria-hidden="true">
+  <circle class="sun" cx="200" cy="200" r="20" />
+  {rings.map((ring, i) => (
+    <g style={{ "--turn": `${28 + i * 17}s` }}>
+      <circle class="path" cx="200" cy="200" r={ring.r} />
+      <circle class="planet" cx={ring.x} cy={ring.y} r={ring.size} />
+    </g>
+  ))}
+</svg>
+
+<style>
+  svg { width: 100%; height: auto; display: block; }
+  .sun { fill: var(--mark); }
+  .path { fill: none; stroke: var(--line); stroke-width: 1.5; }
+  .planet { fill: var(--ink); }
+  @media (prefers-reduced-motion: no-preference) {
+    g { transform-origin: 200px 200px; animation: turn var(--turn) linear infinite; }
+  }
+  @keyframes turn { to { transform: rotate(360deg); } }
+</style>

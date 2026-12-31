@@ -1,0 +1,393 @@
+/// Runtime values and the heap they live on. A `Value` is a small `Copy` handle: text and
+/// objects sit in arenas on the `Vm`, so sharing a value never needs a reference count.
+namespace orbita
+
+/// Built-in objects and functions a script can name.
+@derive(Copy, Eq)
+pub enum Native {
+    ObjectNs, ArrayNs, MathNs, JsonNs, NumberNs, StringNs, BooleanNs, DateNs, PromiseNs
+    ConsoleNs, MapNs, SetNs, ErrorNs, RegExpNs, UrlNs, ResponseNs, SymbolNs
+    ParseInt, ParseFloat, IsNaN, EncodeUriComponent, EncodeUri, DecodeUriComponent
+    GetCollection, GetEntry, RenderEntry, Identity, Paginate, SlotHas, SlotRender, Redirect, Image, Code
+}
+
+@derive(Copy)
+pub enum Value {
+    Undefined
+    Null
+    Bool(bool)
+    Num(f64)
+    Str(u32)
+    /// Markup that is already escaped.
+    Html(u32)
+    Obj(u32)
+    Native(Native)
+}
+
+@derive(Copy)
+pub enum Kind {
+    Plain
+    Array
+    /// function definition, the scope it closes over
+    Func(u32, u32)
+    /// a loaded component, by unit
+    Component(u32)
+    /// rendered Markdown, as a component
+    Content(u32)
+    /// milliseconds since 1970
+    Date(f64)
+    /// `items` alternates keys and values
+    MapObj
+    SetObj
+    /// an index into `Vm.regexes`, whether it is global
+    Regex(u32, bool)
+    Error
+}
+
+pub struct Obj {
+    pub kind: Kind
+    /// Property names for keyed objects, in insertion order; empty for lists.
+    pub keys: Vec<u32>
+    pub items: Vec<Value>
+}
+
+@derive(Copy)
+pub struct Var { pub name: u32, pub val: Value, pub mutable: bool }
+
+pub struct Scope { pub parent: u32, pub vars: Vec<Var> }
+
+/// The parent of the outermost scope.
+pub const NO_SCOPE: u32 = 0xFFFF_FFFF
+
+/// One Markdown file under `src/content/<collection>`.
+pub struct Entry {
+    pub collection: str
+    pub id: str
+    pub path: str
+    pub body: str
+    pub data: Value
+    /// The rendered body, or `0` until something asks for it.
+    pub page: u32
+}
+
+@derive(Copy, Eq)
+pub enum UnitKind { Component, Script, Markdown, Style, Data }
+
+/// Stands for "no unit" where a unit is expected.
+pub const NO_UNIT: u32 = 0xFFFF_FFFF
+
+/// A loaded source file: a component, a script module, a page of Markdown, styles or data.
+pub struct Unit {
+    pub path: str
+    pub kind: UnitKind
+    pub parsed: Parsed
+    /// Module bindings: imports and, for scripts, everything declared at the top level.
+    pub scope: u32
+    pub exports: Value
+    pub css: str
+    /// The attribute that scopes this component's styles, or empty when it has none.
+    pub scope_attr: str
+    /// The expression of `<style define:vars={..}>`, or `0`.
+    pub vars: u32
+    /// Stylesheets it imports.
+    pub styles: Vec<u32>
+    /// When it finished loading; dependencies come before the files that import them.
+    pub order: u32
+    /// The layout of a Markdown page.
+    pub layout: u32
+    /// The rendered body of a Markdown page.
+    pub page: u32
+    pub ready: bool
+}
+
+pub struct Vm {
+    pub a: Ast
+    pub objs: Vec<Obj>
+    pub scopes: Vec<Scope>
+    /// How many closures exist. A scope no closure captured is reused as soon as it ends.
+    pub closures: u64
+    pub regexes: Vec<regex.PcreMatcher>
+    pub units: Vec<Unit>
+    pub unit_index: Map<str, u32>
+    pub entries: Vec<Entry>
+    pub log: Vec<str>
+    pub page: Page
+    pub site: Config
+    pub depth: u64
+    pub steps: u64
+    /// How much work one page may do before it counts as stuck.
+    pub max_steps: u64
+    pub now_ms: f64
+    /// Set while an optional chain is being skipped.
+    pub short: bool
+    /// Files that pages refer to, as (source path, public path).
+    pub assets: Vec<(str, str)>
+    /// Names the renderer looks up for every element.
+    pub unit_name: u32
+    pub slots_name: u32
+    pub vars_name: u32
+}
+
+/// What the page being rendered has collected so far.
+pub struct Page {
+    /// Its address, without the base path.
+    pub path: str = "/"
+    /// The pattern of its route, such as `/blog/[slug]`.
+    pub route: str = "/"
+    pub params: Value = .Undefined
+    /// `Astro.url`.
+    pub url: Value = .Undefined
+    /// Units whose styles the page needs.
+    pub css: Vec<u32> = []
+    pub scripts: Vec<str> = []
+    pub islands: bool = false
+    /// Where `Astro.redirect` sends the visitor.
+    pub redirect: str = ""
+}
+
+/// `orbita.config.json`.
+pub struct Config {
+    pub root: str = "."
+    pub site: str = ""
+    pub base: str = "/"
+    pub out: str = "dist"
+    pub sitemap: bool = false
+    pub redirects: Vec<(str, str)> = []
+    /// Serving a preview rather than building.
+    pub dev: bool = false
+}
+
+pub fn Vm.new(move site: Config) -> Vm {
+    let vm = Vm {
+        a: Ast.new(), objs: [], scopes: [], closures: 0, regexes: [], units: [], unit_index: Map.new(),
+        entries: [], log: [], page: Page {}, site, depth: 0, steps: 0, now_ms: 0.0, short: false,
+        max_steps: 400_000_000, assets: [], unit_name: 0, slots_name: 0, vars_name: 0,
+    }
+    vm.scopes.push(Scope { parent: NO_SCOPE, vars: [] })
+    vm.unit_name = vm.a.intern("*unit*")
+    vm.slots_name = vm.a.intern("*slots*")
+    vm.vars_name = vm.a.intern("*vars*")
+    vm.install_globals()
+    vm
+}
+
+pub fn Vm.str(mut vm: Vm, move s: str) -> Value { .Str(vm.a.store(move s)) }
+
+pub fn Vm.new_obj(mut vm: Vm, kind: Kind, move keys: Vec<u32>, move items: Vec<Value>) -> Value {
+    let id = vm.objs.len().to_u32()
+    vm.objs.push(Obj { kind, keys, items })
+    .Obj(id)
+}
+
+pub fn Vm.array(mut vm: Vm, move items: Vec<Value>) -> Value { vm.new_obj(.Array, [], move items) }
+pub fn Vm.plain(mut vm: Vm) -> Value { vm.new_obj(.Plain, [], []) }
+
+pub fn Vm.kind(vm: Vm, v: Value) -> Option<Kind> {
+    match v {
+        .Obj(id) => .Some(vm.objs[id.to_u64()].kind)
+        _ => .None
+    }
+}
+
+/// The elements of an array (or the values of a set); empty for anything else.
+pub fn Vm.items(vm: Vm, v: Value) -> Vec<Value> {
+    match v {
+        .Obj(id) => {
+            let o = vm.objs[id.to_u64()]
+            match o.kind {
+                .Array | .SetObj => o.items.clone()
+                _ => []
+            }
+        }
+        _ => []
+    }
+}
+
+pub fn Vm.is_array(vm: Vm, v: Value) -> bool { vm.kind(v) is .Some(.Array) }
+
+fn Obj.find(o: Obj, key: u32) -> Option<u64> {
+    for i in 0..o.keys.len() {
+        if o.keys[i] == key { return .Some(i) }
+    }
+    .None
+}
+
+/// An own property by interned name.
+pub fn Vm.own(vm: Vm, id: u32, key: u32) -> Option<Value> {
+    let o = vm.objs[id.to_u64()]
+    match o.find(key) {
+        .Some(i) => .Some(o.items[i])
+        .None => .None
+    }
+}
+
+pub fn Vm.put(mut vm: Vm, target: Value, key: u32, v: Value) {
+    let .Obj(id) = target else { return }
+    let at = id.to_u64()
+    match vm.objs[at].find(key) {
+        .Some(i) => vm.objs[at].items[i] = v
+        .None => {
+            vm.objs[at].keys.push(key)
+            vm.objs[at].items.push(v)
+        }
+    }
+}
+
+pub fn Vm.put_str(mut vm: Vm, target: Value, key: str, v: Value) {
+    let k = vm.a.intern(key)
+    vm.put(target, k, v)
+}
+
+/// The named property of a plain object, or `undefined`.
+pub fn Vm.prop(mut vm: Vm, v: Value, key: str) -> Value {
+    let .Obj(id) = v else { return .Undefined }
+    let k = vm.a.intern(key)
+    vm.own(id, k) ?? .Undefined
+}
+
+pub fn truthy(vm: Vm, v: Value) -> bool {
+    match v {
+        .Undefined | .Null => false
+        .Bool(b) => b
+        .Num(n) => n != 0.0 && !n.is_nan()
+        .Str(s) => vm.a.text(s).len() > 0
+        _ => true
+    }
+}
+
+pub fn is_nullish(v: Value) -> bool { v is .Undefined | .Null }
+
+/// Writes a number the way scripts print it.
+pub fn num_text(n: f64) -> str {
+    if n.is_nan() { return "NaN" }
+    if n.is_infinite() { return if n > 0.0 { "Infinity" } else { "-Infinity" } }
+    if n == 0.0 { return "0" }
+    if n == n.trunc() && n.abs() < 1e15 { return std.text.show(n.to_i64()) }
+    let short = ""
+    std.text.push_f64_shortest_compact(mut short, n.abs())
+    place_point(short, if n < 0.0 { "-" } else { "" })
+}
+
+/// Rewrites a shortest number such as `1.5e16` with its point where scripts put it: plain
+/// digits from a millionth up to 1e21, an exponent outside that range.
+fn place_point(short: str, sign: str) -> str {
+    let halves = short.split("e")
+    let parts = halves[0].split(".")
+    let digits = parts[0].clone()
+    // Where the point falls, counted in digits from the start.
+    let point = parts[0].len().to_i64()
+    if halves.len() > 1 { point += std.num.parse_i64(std.text.strip_prefix(halves[1], "+") ?? halves[1].clone()) ?? 0 }
+    if parts.len() > 1 { digits.push(parts[1]) }
+    while digits.len() > 1 && digits.starts_with("0") {
+        digits = digits[1..digits.len()].clone()
+        point -= 1
+    }
+    while digits.len() > 1 && digits.ends_with("0") { digits = digits[0..digits.len() - 1].clone() }
+    let len = digits.len().to_i64()
+    if point > 21 || point < -5 {
+        let e = point - 1
+        let tail = if len > 1 { ".${digits[1..digits.len()]}" } else { "" }
+        return "$sign${digits[0..1]}${tail}e${if e < 0 { "-" } else { "+" }}${if e < 0 { -e } else { e }}"
+    }
+    if point <= 0 { return "${sign}0.${std.text.repeat("0", (-point).to_u64())}$digits" }
+    if point >= len { return "$sign$digits${std.text.repeat("0", (point - len).to_u64())}" }
+    let at = point.to_u64()
+    "$sign${digits[0..at]}.${digits[at..digits.len()]}"
+}
+
+pub fn Vm.text_of(vm: Vm, v: Value) -> str {
+    match v {
+        .Undefined => "undefined"
+        .Null => "null"
+        .Bool(b) => if b { "true" } else { "false" }
+        .Num(n) => num_text(n)
+        .Str(s) | .Html(s) => vm.a.text(s).to_owned()
+        .Native(_) => "function () { [native code] }"
+        .Obj(id) => {
+            let o = vm.objs[id.to_u64()]
+            match o.kind {
+                .Array => {
+                    let parts: Vec<str> = []
+                    for x in o.items { parts.push(if is_nullish(x) { "" } else { vm.text_of(x) }) }
+                    std.text.join(parts, ",")
+                }
+                .Date(ms) => date_text(ms)
+                .Func(_, _) | .Component(_) | .Content(_) => "function"
+                .Error => {
+                    let msg = ""
+                    for i in 0..o.keys.len() {
+                        if vm.a.text(o.keys[i]) == "message" { msg = vm.text_of(o.items[i]) }
+                    }
+                    "Error: $msg"
+                }
+                _ => vm.url_text(id) ?? "[object Object]"
+            }
+        }
+    }
+}
+
+/// The address of a `URL` object, which is what it becomes as text.
+pub fn Vm.url_text(vm: Vm, id: u32) -> Option<str> {
+    let o = vm.objs[id.to_u64()]
+    if o.keys.len() < 2 { return .None }
+    if vm.a.text(o.keys[0]) != "href" || vm.a.text(o.keys[1]) != "origin" { return .None }
+    .Some(vm.text_of(o.items[0]))
+}
+
+pub fn Vm.num_of(vm: Vm, v: Value) -> f64 {
+    match v {
+        .Undefined => std.f64.NAN
+        .Null => 0.0
+        .Bool(b) => if b { 1.0 } else { 0.0 }
+        .Num(n) => n
+        .Str(s) | .Html(s) => {
+            let t = std.text.trim(vm.a.text(s))
+            if t == "" { 0.0 } else if t == "Infinity" { std.f64.INFINITY } else { parse_number(t) }
+        }
+        .Obj(id) => match vm.objs[id.to_u64()].kind {
+            .Date(ms) => ms
+            .Array => parse_number(vm.text_of(v))
+            _ => std.f64.NAN
+        }
+        .Native(_) => std.f64.NAN
+    }
+}
+
+pub fn Vm.strict_eq(vm: Vm, x: Value, y: Value) -> bool {
+    match (x, y) {
+        (.Undefined, .Undefined) => true
+        (.Null, .Null) => true
+        (.Bool(p), .Bool(q)) => p == q
+        (.Num(p), .Num(q)) => p == q
+        (.Str(p), .Str(q)) => p == q || vm.a.text(p) == vm.a.text(q)
+        (.Html(p), .Html(q)) => p == q
+        (.Obj(p), .Obj(q)) => p == q
+        (.Native(p), .Native(q)) => p == q
+        _ => false
+    }
+}
+
+pub fn Vm.loose_eq(vm: Vm, x: Value, y: Value) -> bool {
+    if is_nullish(x) || is_nullish(y) { return is_nullish(x) && is_nullish(y) }
+    if vm.strict_eq(x, y) { return true }
+    if (x is .Obj(_)) && (y is .Obj(_)) { return false }
+    if (x is .Str(_)) && (y is .Str(_)) { return false }
+    if (x is .Obj(_)) || (y is .Obj(_)) { return vm.text_of(x) == vm.text_of(y) }
+    vm.num_of(x) == vm.num_of(y)
+}
+
+pub fn Vm.type_name(vm: Vm, v: Value) -> str {
+    match v {
+        .Undefined => "undefined"
+        .Null => "object"
+        .Bool(_) => "boolean"
+        .Num(_) => "number"
+        .Str(_) => "string"
+        .Html(_) => "object"
+        .Native(n) => if n == .MathNs || n == .JsonNs || n == .ConsoleNs { "object" } else { "function" }
+        .Obj(id) => match vm.objs[id.to_u64()].kind {
+            .Func(_, _) | .Component(_) | .Content(_) => "function"
+            _ => "object"
+        }
+    }
+}

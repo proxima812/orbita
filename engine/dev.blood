@@ -1,0 +1,90 @@
+/// The preview server: renders on request, reloads the browser when a file changes and shows
+/// errors in place of the page.
+namespace orbita
+
+const VERSION_PATH: str = "/__orbita/version"
+
+/// Asks for the version every half second and reloads when it changes.
+const RELOAD_JS: str = "<script>(function(){let v;setInterval(async()=>{try{const n=await(await fetch('/__orbita/version')).text();if(v&&n!==v)location.reload();v=n}catch{}},500)})()</script>"
+
+/// A number that changes whenever a file of the site does.
+pub fn site_version(root: str) -> str needs { std.sys.Fs } {
+    let all = ""
+    for dir in ["src", "public"] {
+        let files: Vec<str> = []
+        list_files(under(root, dir), "$dir/", mut files)
+        for f in files { stamp(root, f, mut all) }
+    }
+    stamp(root, "orbita.config.json", mut all)
+    short_hash(std.bytes.of_str(all))
+}
+
+fn stamp(root: str, file: str, mut all: str) needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(under(root, file)) catch { std.sys.IoError { .. } => return }
+    all.push("$file ${st.modified.ns} ${st.len}\n")
+}
+
+/// Answers every request from the project in `root`.
+pub layer Preview(move root: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let path = percent_decode(std.text.from_utf8_lossy(req.path()))
+        if path == VERSION_PATH { return no_store(http.Response.text(200, site_version(root))) }
+        let started = std.time.Timer.start()
+        let log: Vec<str> = []
+        let r: Result<Answer, Failure> = try {
+            let site = read_config(root, true)?
+            // Addresses outside the base path do not exist, exactly as after a build.
+            let base = std.text.strip_suffix(site.base, "/") ?? site.base.clone()
+            let url = if base == "" { path.clone() } else { std.text.strip_prefix(path, base) ?? return page_response(404, missing_page(path)) }
+            preview(move site, url, RELOAD_JS, mut log)?
+        }
+        for line in log { std.sys.Stdio.eprintln("  console: $line") }
+        let ms = started.elapsed_ms()
+        match move r {
+            .Ok(.Page(text)) => {
+                std.sys.Stdio.eprintln("  200 $path  $ms ms")
+                page_response(200, text)
+            }
+            .Ok(.File(bytes, kind)) => no_store(http.Response.bytes(200, bytes).with_content_type(kind))
+            .Ok(.Missing) => {
+                std.sys.Stdio.eprintln("  404 $path")
+                page_response(404, missing_page(path))
+            }
+            .Err(e) => {
+                std.sys.Stdio.eprintln("  500 $path\n\n${std.text.show(e)}")
+                page_response(500, error_page(e))
+            }
+        }
+    }
+}
+
+fn no_store(move r: http.Response) -> http.Response { r.with_header("cache-control", "no-store") }
+
+fn page_response(status: u16, text: str) -> http.Response {
+    no_store(http.Response.bytes(status, std.bytes.of_str(text)).with_content_type("text/html; charset=utf-8"))
+}
+
+const NOTE_CSS: str = "body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111318;color:#e6e9f0;font:16px/1.6 system-ui,sans-serif}main{width:min(52rem,calc(100vw - 3rem));padding:2rem 0}h1{font-size:1.35rem;line-height:1.4;margin:0 0 .5rem}p{color:#9aa3b5;margin:0 0 1.25rem}pre{background:#1a1d25;border-radius:10px;padding:1rem 1.2rem;overflow-x:auto;font:.875rem/1.7 ui-monospace,Consolas,monospace}b{color:#ff8f8f;font-weight:600}"
+
+fn note_page(title: str, body: str) -> str {
+    "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>${html.escape_text(title)}</title><style>$NOTE_CSS</style></head><body><main>$body</main>$RELOAD_JS</body></html>"
+}
+
+fn missing_page(path: str) -> str {
+    note_page("Not found", "<h1>Nothing at ${html.escape_text(path)}</h1><p>Add a file under src/pages and this page will reload.</p>")
+}
+
+pub fn error_page(e: Failure) -> str {
+    let body = "<h1>${html.escape_text(e.msg)}</h1>"
+    if e.place is .Some(p) {
+        body.push("<p>${html.escape_text(p.path)}:${p.line}:${p.col}</p><pre>")
+        for line in p.excerpt.split("\n") {
+            let text = html.escape_text(line)
+            body.push(if line.starts_with(">") { "<b>$text</b>\n" } else { "$text\n" })
+        }
+        body.push("</pre>")
+    }
+    note_page("Error", body)
+}

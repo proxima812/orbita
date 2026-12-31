@@ -1,0 +1,345 @@
+/// The template half of a component: HTML with `{expressions}`, components and directives.
+namespace orbita
+
+/// A component file split into its parts. `body` holds markup nodes, `script` statements.
+pub struct Parsed {
+    pub script: Ids
+    pub body: Ids
+    pub imports: Vec<Import>
+    pub exports: Vec<(u32, u32)>
+}
+
+/// Reads a component: optional frontmatter between `---` fences, then markup.
+pub fn parse_component(mut ast: Ast, path: str, text: str) -> Parsed fails { Fault } {
+    let base = ast.add_source(path, text)
+    let (from, to, rest) = split_fences(text)
+    if rest == 0 && std.text.trim_start(text).starts_with("---") { fail fault("the script that starts with `---` needs another `---` after it", base) }
+    // Blank out everything after the frontmatter so offsets keep matching the file.
+    let head = std.bytes.of_str(text[0..to])
+    for i in 0..from { head[i] = ' ' }
+    let p = Parser.new(std.mem.replace(mut ast, Ast.new()), "", base)
+    p.src = move head
+    let result = try {
+        let script = p.program()?
+        p.src = std.bytes.of_str(text)
+        p.pos = rest
+        p.depth = 0
+        let body = p.children("", rest)?
+        (script, body)
+    }
+    let imports = std.mem.take(mut p.imports)
+    let exports = std.mem.take(mut p.exports)
+    ast = std.mem.replace(mut p.a, Ast.new())
+    let (script, body) = result?
+    Parsed { script, body, imports, exports }
+}
+
+/// Reads a `.js` or `.ts` module.
+pub fn parse_module(mut ast: Ast, path: str, text: str) -> Parsed fails { Fault } {
+    let base = ast.add_source(path, text)
+    let p = Parser.new(std.mem.replace(mut ast, Ast.new()), text, base)
+    let result = try { p.program()? }
+    let imports = std.mem.take(mut p.imports)
+    let exports = std.mem.take(mut p.exports)
+    ast = std.mem.replace(mut p.a, Ast.new())
+    let script = result?
+    Parsed { script, body: Ids { at: 0, n: 0 }, imports, exports }
+}
+
+/// Where the frontmatter starts and ends, and where the text after it begins. All three are
+/// `0` when the file has none.
+pub fn split_fences(text: str) -> (u64, u64, u64) {
+    let bytes: [u8] = text
+    let i: u64 = 0
+    if text.starts_with("\u{feff}") { i = 3 }
+    while i < bytes.len() && is_space(bytes[i]) { i += 1 }
+    if !std.text.matches_at(text, i, "---") { return (0, 0, 0) }
+    let from = i + 3
+    let at = from
+    while true {
+        let nl = std.text.find_from(text, "\n", at) catch { NotFound {} => return (0, 0, 0) }
+        if std.text.matches_at(text, nl + 1, "---") {
+            let rest = nl + 4
+            // The line that closes the block may end in blanks.
+            while rest < bytes.len() && (bytes[rest] == ' ' || bytes[rest] == '\r') { rest += 1 }
+            if rest < bytes.len() && bytes[rest] == '\n' { rest += 1 }
+            return (from, nl, rest)
+        }
+        at = nl + 1
+    }
+    (0, 0, 0)
+}
+
+fn is_void_tag(tag: str) -> bool {
+    match tag {
+        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "source" | "track" | "wbr" => true
+        _ => false
+    }
+}
+
+fn is_name_byte(c: u8) -> bool { is_word_byte(c) || c == '-' || c == '.' || c == ':' }
+
+fn is_component_name(tag: str) -> bool { tag != "" && (std.text.is_ascii_upper(tag.byte(0)) || tag.contains(".")) }
+
+fn Parser.push_raw(mut p: Parser, mut out: Vec<u32>, from: u64, to: u64) {
+    if to <= from { return }
+    let id = p.a.store(p.slice(from, to))
+    out.push(p.push(.Raw(id), p.base + from.to_u32()))
+}
+
+/// Markup from `p.pos` up to `</close>` (consumed), or to the end of the file when `close` is
+/// empty. `open` is where the element began, for the error when it never ends.
+pub fn Parser.children(mut p: Parser, close: str, open: u64) -> Ids fails { Fault } {
+    p.enter()?
+    let out: Vec<u32> = []
+    let from = p.pos
+    let top = close == "" && open == p.pos
+    while true {
+        if p.pos >= p.src.len() {
+            p.push_raw(mut out, from, p.pos)
+            if !top { fail p.error("`<$close>` is never closed", open) }
+            break
+        }
+        let c = p.src[p.pos]
+        if c == '{' {
+            p.push_raw(mut out, from, p.pos)
+            out.push(p.hole()?)
+            from = p.pos
+        } else if c != '<' {
+            p.pos += 1
+        } else if p.looking_at(p.pos, "<!--") {
+            let end = p.find("-->", p.pos)?
+            p.pos = end + 3
+        } else if p.at(p.pos + 1) == '!' {
+            // `<!DOCTYPE html>`
+            p.pos = p.find(">", p.pos)? + 1
+        } else if p.at(p.pos + 1) == '/' {
+            p.push_raw(mut out, from, p.pos)
+            let at = p.pos
+            p.pos += 2
+            let tag = p.tag_name()
+            while is_space(p.at(p.pos)) { p.pos += 1 }
+            if p.at(p.pos) != '>' { fail p.error("expected `>` at the end of `</$tag`", p.pos) }
+            p.pos += 1
+            if top { fail p.error("`</$tag>` closes nothing", at) }
+            if tag != close { fail p.error("expected `</$close>` but found `</$tag>`", at) }
+            break
+        } else if is_name_byte(p.at(p.pos + 1)) || p.at(p.pos + 1) == '>' {
+            p.push_raw(mut out, from, p.pos)
+            out.push(p.element()?)
+            from = p.pos
+        } else {
+            p.pos += 1
+        }
+    }
+    p.depth -= 1
+    p.a.list(out)
+}
+
+fn Parser.find(p: Parser, s: str, from: u64) -> u64 fails { Fault } {
+    let i = from
+    while i < p.src.len() {
+        if p.looking_at(i, s) { return i }
+        i += 1
+    }
+    fail p.error("expected `$s` before the end of the file", from)
+}
+
+fn Parser.tag_name(mut p: Parser) -> str {
+    let from = p.pos
+    while is_name_byte(p.at(p.pos)) { p.pos += 1 }
+    p.slice(from, p.pos)
+}
+
+/// `{ expression }` in markup, starting at the brace. `p.pos` ends just after `}`.
+fn Parser.hole(mut p: Parser) -> u32 fails { Fault } {
+    let open = p.pos
+    p.jump(open + 1)?
+    if p.is("}") {
+        p.pos = p.tok.end
+        return 0
+    }
+    // `{<!-- a comment -->}` holds nothing either.
+    if p.looking_at(p.tok.at, "<!--") {
+        p.pos = p.find("-->", p.tok.at)? + 3
+        p.advance()?
+        if p.is("}") {
+            p.pos = p.tok.end
+            return 0
+        }
+    }
+    let e = p.expression()?
+    if !p.is("}") { fail p.error("expected `}` but found ${p.shown()}", p.tok.at) }
+    p.pos = p.tok.end
+    p.push(.Slot(e), p.base + open.to_u32())
+}
+
+/// One element or component, starting at its `<`. `p.pos` ends just after it.
+pub fn Parser.element(mut p: Parser) -> u32 fails { Fault } {
+    let open = p.pos
+    let pos = p.base + open.to_u32()
+    p.pos += 1
+    let tag = p.tag_name()
+    if tag == "" {
+        if p.at(p.pos) != '>' { fail p.error("expected a tag name", p.pos) }
+        p.pos += 1
+        let kids = p.children("", open)?
+        return p.push(.Frag(kids), pos)
+    }
+    // `is:raw` keeps braces in the children as plain text.
+    let raw = tag == "script" || tag == "style"
+    let attrs: Vec<u32> = []
+    let closed = false
+    while true {
+        while is_space(p.at(p.pos)) { p.pos += 1 }
+        let c = p.at(p.pos)
+        if p.pos >= p.src.len() { fail p.error("`<$tag` is never closed", open) }
+        if c == '>' {
+            p.pos += 1
+            break
+        }
+        if c == '/' && p.at(p.pos + 1) == '>' {
+            p.pos += 2
+            closed = true
+            break
+        }
+        let a = p.attribute()?
+        if p.a.node(a) is .AttrBare(name) {
+            if p.a.text(name) == "is:raw" {
+                raw = true
+                continue
+            }
+        }
+        attrs.push(a)
+    }
+    let list = p.a.list(attrs)
+    let kids = Ids { at: 0, n: 0 }
+    if !closed && !is_void_tag(tag) {
+        kids = if raw { p.raw_children(tag, open)? } else { p.children(tag, open)? }
+    }
+    if is_component_name(tag) && tag != "Fragment" {
+        p.mark_slots(kids)
+        let parts = tag.split(".")
+        let first = p.a.intern(parts[0])
+        let e = p.push(.Ident(first), pos)
+        for i in 1..parts.len() {
+            let name = p.a.intern(parts[i])
+            e = p.push(.Member(e, name, false), pos)
+        }
+        return p.push(.Comp(e, list, kids), pos)
+    }
+    let name = p.a.intern(tag)
+    p.push(.Elem(name, list, kids), pos)
+}
+
+/// Renames `slot` on the children of a component to a directive: it tells the engine where the
+/// child goes and must not reach the page, unlike the `slot` of a browser's own components.
+fn Parser.mark_slots(mut p: Parser, kids: Ids) {
+    for i in 0..kids.n {
+        let attrs = match p.a.node(p.a.item(kids, i)) {
+            .Elem(_, attrs, _) | .Comp(_, attrs, _) => attrs
+            _ => continue
+        }
+        for k in 0..attrs.n {
+            let id = p.a.item(attrs, k)
+            if p.a.node(id) is .AttrStr(name, v) {
+                if p.a.text(name) == "slot" { p.a.nodes[id.to_u64()] = .AttrStr(p.a.intern("is:slot"), v) }
+            }
+        }
+    }
+}
+
+/// Everything up to `</tag>` as one piece of text.
+fn Parser.raw_children(mut p: Parser, tag: str, open: u64) -> Ids fails { Fault } {
+    let from = p.pos
+    let close = "</$tag"
+    let end = p.find(close, from) catch { Fault { .. } => fail p.error("`<$tag>` is never closed", open) }
+    p.pos = p.find(">", end)? + 1
+    let out: Vec<u32> = []
+    p.push_raw(mut out, from, end)
+    p.a.list(out)
+}
+
+fn is_attr_byte(c: u8) -> bool {
+    c != 0 && !is_space(c) && c != '=' && c != '>' && c != '/' && c != '{' && c != '}' && c != '"' && c != '\'' && c != '<'
+}
+
+fn Parser.attribute(mut p: Parser) -> u32 fails { Fault } {
+    let at = p.pos
+    let pos = p.base + at.to_u32()
+    if p.at(at) == '{' {
+        p.jump(at + 1)?
+        if p.eat("...")? {
+            let e = p.expression()?
+            if !p.is("}") { fail p.error("expected `}` but found ${p.shown()}", p.tok.at) }
+            p.pos = p.tok.end
+            return p.push(.AttrSpread(e), pos)
+        }
+        let name = p.take_word()?
+        if !p.is("}") { fail p.error("expected `}` but found ${p.shown()}", p.tok.at) }
+        p.pos = p.tok.end
+        let e = p.push(.Ident(name), pos)
+        return p.push(.AttrExpr(name, e), pos)
+    }
+    while is_attr_byte(p.at(p.pos)) { p.pos += 1 }
+    if p.pos == at { fail p.error("this is not a valid attribute", at) }
+    let name = p.a.intern(p.slice(at, p.pos))
+    if p.at(p.pos) != '=' { return p.push(.AttrBare(name), pos) }
+    p.pos += 1
+    let c = p.at(p.pos)
+    if c == '"' || c == '\'' {
+        let from = p.pos + 1
+        let end = from
+        while end < p.src.len() && p.src[end] != c { end += 1 }
+        if end >= p.src.len() { fail p.error("this attribute value is never closed", p.pos) }
+        p.pos = end + 1
+        let v = p.a.intern(p.slice(from, end))
+        return p.push(.AttrStr(name, v), pos)
+    }
+    if c == '{' {
+        p.jump(p.pos + 1)?
+        let e = p.expression()?
+        if !p.is("}") { fail p.error("expected `}` but found ${p.shown()}", p.tok.at) }
+        p.pos = p.tok.end
+        return p.push(.AttrExpr(name, e), pos)
+    }
+    if c == '`' {
+        p.advance()?
+        let start = p.tok.at
+        // `template` reads one token too many; find where the literal really ended.
+        let e = p.template()?
+        p.pos = p.template_end(start)?
+        return p.push(.AttrExpr(name, e), pos)
+    }
+    let from = p.pos
+    while is_attr_byte(p.at(p.pos)) || p.at(p.pos) == '/' && p.at(p.pos + 1) != '>' { p.pos += 1 }
+    let v = p.a.intern(p.slice(from, p.pos))
+    p.push(.AttrStr(name, v), pos)
+}
+
+/// The byte just after the template literal that opens at `start`.
+fn Parser.template_end(mut p: Parser, start: u64) -> u64 fails { Fault } {
+    let i = start + 1
+    while i < p.src.len() {
+        let c = p.src[i]
+        if c == '\\' {
+            i += 2
+        } else if c == '`' {
+            return i + 1
+        } else if c == '$' && p.at(i + 1) == '{' {
+            p.jump(i + 1)?
+            // Leave the group's last brace as the current token's predecessor.
+            let depth: u64 = 0
+            while true {
+                if p.is("{") || p.is("(") || p.is("[") { depth += 1 }
+                if p.is("}") || p.is(")") || p.is("]") { depth -= 1 }
+                if depth == 0 || p.tok.kind == .Eof { break }
+                if p.tok.kind == .Tick { p.jump(p.template_end(p.tok.at)?)? } else { p.advance()? }
+            }
+            i = p.tok.end
+        } else {
+            i += 1
+        }
+    }
+    fail p.error("this template literal is never closed", start)
+}

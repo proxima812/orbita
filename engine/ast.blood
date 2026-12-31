@@ -1,0 +1,225 @@
+/// The syntax tree shared by scripts and templates. Every node is a small `Copy` value that
+/// names its children by index, so the interpreter can walk the tree while it mutates the heap.
+namespace orbita
+
+/// A run of node ids inside `Ast.extra`.
+@derive(Copy)
+pub struct Ids { pub at: u32, pub n: u32 }
+
+@derive(Copy, Eq)
+pub enum BinOp {
+    Add, Sub, Mul, Div, Mod, Pow
+    Lt, Le, Gt, Ge, Eq, Ne, EqLoose, NeLoose
+    BitAnd, BitOr, BitXor, Shl, Shr
+    In, InstanceOf
+}
+
+@derive(Copy, Eq)
+pub enum LogicOp { And, Or, Nullish }
+
+@derive(Copy, Eq)
+pub enum UnaryOp { Not, Neg, Plus, BitNot, TypeOf, Void, Delete }
+
+/// Field meanings follow each variant; an id of `0` is always the `Nop` node.
+@derive(Copy)
+pub enum Node {
+    Nop
+    // Expressions
+    Num(f64)
+    Str(u32)
+    Bool(bool)
+    Null
+    Undefined
+    Ident(u32)
+    Template(Ids)
+    Regex(u32, u32)
+    Array(Ids)
+    Object(Ids)
+    /// key node, value node, whether the key is computed
+    Prop(u32, u32, bool)
+    Spread(u32)
+    Func(u32)
+    Unary(UnaryOp, u32)
+    /// target, delta, whether the new value is the result
+    Update(u32, f64, bool)
+    Binary(BinOp, u32, u32)
+    Logic(LogicOp, u32, u32)
+    Assign(u32, u32)
+    AssignOp(BinOp, u32, u32)
+    AssignLogic(LogicOp, u32, u32)
+    Cond(u32, u32, u32)
+    /// callee, arguments, whether `?.(` was used
+    Call(u32, Ids, bool)
+    New(u32, Ids)
+    /// object, property name, whether `?.` was used
+    Member(u32, u32, bool)
+    Index(u32, u32, bool)
+    /// The boundary where a short-circuited `?.` stops.
+    Chain(u32)
+    Seq(Ids)
+    // Patterns
+    PatObject(Ids)
+    PatArray(Ids)
+    PatDefault(u32, u32)
+    PatRest(u32)
+    // Statements
+    /// pattern, initializer, whether it may be reassigned
+    Let(u32, u32, bool)
+    Decls(Ids)
+    FuncDecl(u32, u32)
+    Return(u32)
+    If(u32, u32, u32)
+    For(Ids, u32)
+    /// binding, iterable, body
+    ForOf(u32, u32, u32)
+    ForIn(u32, u32, u32)
+    While(u32, u32)
+    DoWhile(u32, u32)
+    Block(Ids)
+    Break
+    Continue
+    Throw(u32)
+    /// block, catch binding, handler, finalizer
+    Try(u32, u32, u32, u32)
+    Switch(u32, Ids)
+    /// test (`0` for `default`), body
+    Case(u32, Ids)
+    ExportDefault(u32)
+    // Markup
+    Raw(u32)
+    Elem(u32, Ids, Ids)
+    Comp(u32, Ids, Ids)
+    Frag(Ids)
+    Slot(u32)
+    AttrStr(u32, u32)
+    AttrExpr(u32, u32)
+    AttrBare(u32)
+    AttrSpread(u32)
+}
+
+@derive(Copy)
+pub struct FnDef {
+    pub name: u32
+    pub params: Ids
+    pub body: u32
+    pub is_expr: bool
+}
+
+/// One `import` clause: `local` is bound to `imported` (or the whole module for `*`).
+pub struct Import {
+    pub from: str
+    pub imported: str
+    pub local: u32
+    pub pos: u32
+}
+
+/// A source file. Node positions are offsets into one global line of text; `base` is where
+/// this file starts on it.
+pub struct Source { pub path: str, pub text: str, pub base: u32 }
+
+/// Any failure a page can raise: a syntax error, a thrown value or a missing file.
+pub struct Fault {
+    pub msg: str
+    pub pos: u32
+    pub val: Value
+}
+
+impl std.Show for Fault {
+    fn show(f: Self, mut s: str) { s.push(f.msg) }
+}
+
+pub fn fault(move msg: str, pos: u32) -> Fault { Fault { msg, pos, val: .Undefined } }
+
+pub struct Ast {
+    pub strs: Vec<str>
+    pub index: Map<str, u32>
+    pub nodes: Vec<Node>
+    pub pos: Vec<u32>
+    pub extra: Vec<u32>
+    pub funcs: Vec<FnDef>
+    pub sources: Vec<Source>
+    pub next_base: u32
+}
+
+pub fn Ast.new() -> Ast {
+    let a = Ast { strs: [], index: Map.new(), nodes: [], pos: [], extra: [], funcs: [], sources: [], next_base: 1 }
+    let _ = a.intern("")
+    let _ = a.add(.Nop, 0)
+    a
+}
+
+/// The one id for the text `s`; equal texts get equal ids.
+pub fn Ast.intern(mut a: Ast, s: str) -> u32 {
+    if a.index.get_cloned(s) is .Some(id) { return id }
+    let id = a.strs.len().to_u32()
+    a.strs.push(s.clone())
+    a.index.insert(s.clone(), id)
+    id
+}
+
+/// Stores `s` without looking for a duplicate: for text built while rendering.
+pub fn Ast.store(mut a: Ast, move s: str) -> u32 {
+    let id = a.strs.len().to_u32()
+    a.strs.push(move s)
+    id
+}
+
+pub fn Ast.text(a: Ast, id: u32) -> view str { a.strs[id.to_u64()] }
+
+pub fn Ast.add(mut a: Ast, n: Node, pos: u32) -> u32 {
+    let id = a.nodes.len().to_u32()
+    a.nodes.push(n)
+    a.pos.push(pos)
+    id
+}
+
+pub fn Ast.list(mut a: Ast, ids: Vec<u32>) -> Ids {
+    let at = a.extra.len().to_u32()
+    for id in ids { a.extra.push(id) }
+    Ids { at, n: ids.len().to_u32() }
+}
+
+@inline
+pub fn Ast.node(a: Ast, id: u32) -> Node { a.nodes[id.to_u64()] }
+
+@inline
+pub fn Ast.item(a: Ast, ids: Ids, i: u32) -> u32 { a.extra[(ids.at + i).to_u64()] }
+
+/// Registers a file and answers the global offset of its first byte.
+pub fn Ast.add_source(mut a: Ast, path: str, text: str) -> u32 {
+    let base = a.next_base
+    a.next_base = base + text.len().to_u32() + 1
+    a.sources.push(Source { path: path.clone(), text: text.clone(), base })
+    base
+}
+
+pub struct Place { pub path: str, pub line: u64, pub col: u64, pub excerpt: str }
+
+/// Turns a global offset back into a file, a line and a few lines of source around it.
+pub fn Ast.locate(a: Ast, pos: u32) -> Option<Place> {
+    if pos == 0 { return .None }
+    for s in a.sources {
+        let len = s.text.len().to_u32()
+        if pos < s.base || pos > s.base + len { continue }
+        let target = (pos - s.base).to_u64()
+        let bytes: [u8] = s.text
+        let line: u64 = 1
+        let start: u64 = 0
+        for i in 0..target {
+            if bytes[i] == '\n' { line += 1; start = i + 1 }
+        }
+        let lines = s.text.split("\n")
+        let from = if line > 3 { line - 3 } else { 1 }
+        let to = if line + 2 < lines.len() { line + 2 } else { lines.len() }
+        let excerpt = ""
+        for n in from..=to {
+            excerpt.push(if n == line { "> " } else { "  " })
+            std.text.push_u64_pad_start(mut excerpt, n, 4, std.text.Char(32))
+            excerpt.push(" | ")
+            excerpt.push(std.text.trim_end(lines[n - 1]))
+            excerpt.push("\n")
+        }
+        return .Some(Place { path: s.path.clone(), line, col: target - start + 1, excerpt })
+    }
+    .None
+}
