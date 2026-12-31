@@ -1,6 +1,6 @@
 # Orbita
 
-[Русская версия](README.ru.md)
+[Documentation](https://proxima812.github.io/orbita/) · [Download](https://github.com/proxima812/orbita/releases/latest) · [Русская версия](README.ru.md)
 
 Orbita is a static site engine written in [Blood](https://github.com/anomalyco/blood). It reads `.astro`-style components, runs their scripts while it builds, and writes plain HTML that any host can serve.
 
@@ -30,7 +30,9 @@ const posts = await getCollection("blog", ({ data }) => !data.draft);
 
 ## Try it
 
-You need Blood 0.0.28 and the C toolchain it links with: clang, plus the Visual Studio Build Tools on Windows.
+On Windows, download `orbita-windows-x64.zip` from the [latest release](https://github.com/proxima812/orbita/releases/latest) and run `orbita.exe`. If Windows says `VCRUNTIME140.dll` is missing, install the [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe) from Microsoft. The program is not signed, so Windows may ask you to confirm the first start.
+
+To build it yourself, you need Blood 0.0.28 and the C toolchain it links with: clang, plus the Visual Studio Build Tools on Windows.
 
 ```sh
 git clone https://github.com/proxima812/orbita orbita

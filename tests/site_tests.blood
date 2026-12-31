@@ -98,12 +98,14 @@ test "endpoints, public files, assets, base and sitemap" {
     let files: Vec<(str, str)> = [
         ("orbita.config.json", "{ \"site\": \"https://ex.com\", \"base\": \"/docs\", \"sitemap\": true, \"redirects\": { \"/old\": \"/docs/\" } }"),
         ("public/robots.txt", "ok"),
+        ("public/.well-known/security.txt", "hidden"),
         ("src/logo.svg", "<svg/>"),
         ("src/pages/data.json.js", "export function GET({ site }) { return new Response(JSON.stringify({ at: site.href })) }"),
         ("src/pages/404.astro", "<p>lost</p>"),
         ("src/pages/index.astro", "---\nimport logo from '../logo.svg';\nimport { Image } from 'astro:assets';\n---\n<Image src={logo} alt=\"\" />{import.meta.env.BASE_URL} {new URL('about', Astro.site).href}"),
     ]
     assert built(files, "robots.txt") == "ok"
+    assert built(files, ".well-known/security.txt") == "hidden"
     assert built(files, "data.json") == "{\"at\":\"https://ex.com/\"}"
     assert built(files, "404.html").contains("lost")
     assert built(files, "old/index.html").contains("url=/docs/")

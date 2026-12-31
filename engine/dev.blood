@@ -12,7 +12,7 @@ pub fn site_version(root: str) -> str needs { std.sys.Fs } {
     let all = ""
     for dir in ["src", "public"] {
         let files: Vec<str> = []
-        list_files(under(root, dir), "$dir/", mut files)
+        list_files(under(root, dir), "$dir/", true, mut files)
         for f in files { stamp(root, f, mut all) }
     }
     stamp(root, "orbita.config.json", mut all)
@@ -37,6 +37,8 @@ pub layer Preview(move root: str): http.App needs { std.sys.Fs, std.sys.Clock, s
             let site = read_config(root, true)?
             // Addresses outside the base path do not exist, exactly as after a build.
             let base = std.text.strip_suffix(site.base, "/") ?? site.base.clone()
+            // The bare address is what people type first, so send them on to the site.
+            if base != "" && path == "/" { return page_response(200, redirect_page("$base/")) }
             let url = if base == "" { path.clone() } else { std.text.strip_prefix(path, base) ?? return page_response(404, missing_page(path)) }
             preview(move site, url, RELOAD_JS, mut log)?
         }

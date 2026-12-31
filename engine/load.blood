@@ -307,7 +307,7 @@ fn Vm.asset_url(mut vm: Vm, file: str, pos: u32) -> str needs { std.sys.Fs } fai
 fn Vm.load_content(mut vm: Vm) needs { std.sys.Fs } fails { Fault } {
     if vm.entries.len() > 0 { return }
     let files: Vec<str> = []
-    list_files(under(vm.site.root, "src/content"), "", mut files)
+    list_files(under(vm.site.root, "src/content"), "", false, mut files)
     for f in files {
         let slash = find_text(f, "/", 0) ?? continue
         let ext = ext_of(f)
@@ -321,14 +321,15 @@ fn Vm.load_content(mut vm: Vm) needs { std.sys.Fs } fails { Fault } {
 }
 
 /// Every file below `dir`, as paths relative to it, in name order. A missing folder is empty.
-pub fn list_files(dir: str, prefix: str, mut out: Vec<str>) needs { std.sys.Fs } {
+/// Names that begin with a dot are left out unless `hidden` asks for them.
+pub fn list_files(dir: str, prefix: str, hidden: bool, mut out: Vec<str>) needs { std.sys.Fs } {
     let found = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
     found.sort_by { x, y => std.text.cmp(x.name, y.name) }
     for e in found {
-        if e.name.starts_with(".") { continue }
+        if e.name.starts_with(".") && (!hidden || e.name == ".DS_Store" || e.name == ".git") { continue }
         let path = "$prefix${e.name}"
         match e.kind {
-            .Dir => list_files("$dir/${e.name}", "$path/", mut out)
+            .Dir => list_files("$dir/${e.name}", "$path/", hidden, mut out)
             .File => out.push(move path)
             _ => {}
         }

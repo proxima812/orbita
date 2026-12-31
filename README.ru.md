@@ -1,6 +1,6 @@
 # Orbita
 
-[English version](README.md)
+[Документация](https://proxima812.github.io/orbita/) (на английском) · [Скачать](https://github.com/proxima812/orbita/releases/latest) · [English version](README.md)
 
 Orbita — генератор статических сайтов, написанный на языке [Blood](https://github.com/anomalyco/blood). Он читает компоненты в формате `.astro`, выполняет их скрипты во время сборки и записывает обычный HTML, который можно выложить на любой хостинг.
 
@@ -30,7 +30,9 @@ const posts = await getCollection("blog", ({ data }) => !data.draft);
 
 ## Как попробовать
 
-Понадобятся Blood 0.0.28 и инструменты, которыми он собирает программы: clang, а в Windows ещё и Visual Studio Build Tools.
+В Windows скачайте `orbita-windows-x64.zip` из [последнего релиза](https://github.com/proxima812/orbita/releases/latest) и запустите `orbita.exe`. Если Windows сообщит, что нет `VCRUNTIME140.dll`, установите [среду выполнения Visual C++](https://aka.ms/vs/17/release/vc_redist.x64.exe) от Microsoft. Программа не подписана, поэтому при первом запуске Windows может попросить подтверждение.
+
+Если хотите собрать её сами, понадобятся Blood 0.0.28 и инструменты, которыми он собирает программы: clang, а в Windows ещё и Visual Studio Build Tools.
 
 ```sh
 git clone https://github.com/proxima812/orbita orbita

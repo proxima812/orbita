@@ -79,7 +79,7 @@ fn route_rank(pattern: str) -> u64 {
 
 pub fn find_routes(root: str) -> Vec<Route> needs { std.sys.Fs } {
     let files: Vec<str> = []
-    list_files(under(root, "src/pages"), "", mut files)
+    list_files(under(root, "src/pages"), "", false, mut files)
     let out: Vec<Route> = []
     for rank in 0..3 {
         for f in files {
@@ -220,7 +220,7 @@ fn Vm.build_all(mut vm: Vm) -> Report needs { std.sys.Fs } fails { Fault } {
     let o = Output { dir: "$final_dir.tmp", seen: [], bytes: 0 }
     remove_dir(o.dir)?
     let public: Vec<str> = []
-    list_files(under(root, "public"), "", mut public)
+    list_files(under(root, "public"), "", true, mut public)
     for f in public { o.write(f, read_bytes(under(root, "public/$f"))?)? }
     let pages: Vec<str> = []
     for r in routes {

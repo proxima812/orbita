@@ -77,7 +77,7 @@ const { Content } = await render(note);
 /// Writes the starter site into a new or empty folder.
 pub fn write_starter(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Failure } {
     let there: Vec<str> = []
-    list_files(folder, "", mut there)
+    list_files(folder, "", false, mut there)
     if there.len() > 0 { fail Failure { msg: "`$folder` already has files in it", place: .None } }
     let made: Vec<str> = []
     for f in STARTER {
