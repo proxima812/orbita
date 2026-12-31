@@ -11,6 +11,8 @@ Building it yourself needs [Blood](https://github.com/anomalyco/blood) 0.0.28 an
 blood build orbita.main --release -o orbita
 ```
 
+Orbita is tested on Windows and on Linux x86-64. Nobody has reported on macOS yet.
+
 ## Make a site
 
 ```sh
