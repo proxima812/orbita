@@ -2,7 +2,7 @@
 /// components, runs their frontmatter in a built-in script interpreter and writes plain HTML.
 Package {
     name: "orbita"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "orbita.main"
     deps: [
         Dep { name: "md", source: .Blood }

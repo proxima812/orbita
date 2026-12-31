@@ -2,7 +2,7 @@
 /// runs, so rendering itself never touches the disk.
 namespace orbita
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 
 /// The folder part of a `/`-separated path.
 pub fn dir_of(path: str) -> str { path[0..(std.text.rfind(path, "/") ?? 0)].clone() }
