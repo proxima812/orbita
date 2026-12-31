@@ -465,6 +465,8 @@ new Date("2024-13-01").getTime()
 new Date(new Date(5)).getTime()
 new Date(2020, 1, 29) - new Date(2020, 1, 28)
 Math.hypot(1, 2, 2)
+[Math.imul(3, 4), Math.imul(-5, 12), Math.imul(0xffffffff, 5), Math.imul(2654435769, 2654435769)]
+(() => { let a = 42; const next = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }; return [next(), next(), next()] })()
 Math.round(0.49999999999999994)
 Math.round(1.5) + Math.round(-1.5)
 Math.atan(1) * 4

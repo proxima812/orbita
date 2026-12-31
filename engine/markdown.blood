@@ -4,8 +4,52 @@ namespace orbita
 pub struct Heading { pub depth: u64, pub slug: str, pub text: str }
 
 pub fn markdown_html(src: str) -> str {
-    let page = md.to_html_with(src, md.Options { flavor: .Gfm, unsafe_html: true, heading_ids: true })
-    highlight_blocks(page)
+    let page = md.to_html_with(src, md.Options { flavor: .Gfm, unsafe_html: true, heading_ids: false })
+    highlight_blocks(name_headings(page))
+}
+
+/// Gives every heading an `id` made of its text, so that links can lead to it. Equal texts get
+/// a number, as they do on GitHub.
+fn name_headings(page: str) -> str {
+    let out = ""
+    let used: Vec<str> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    while find_text(page, "<h", at) is .Some(i) {
+        at = i + 2
+        if at >= page.len() { break }
+        let c = page.byte(at)
+        if c < '1' || c > '6' { continue }
+        let open = find_text(page, ">", at) ?? break
+        let end = find_text(page, "</h", open) ?? break
+        if page[i..open].contains(" id=\"") { continue }
+        let slug = slug_of(plain_text(page[open + 1..end].clone()))
+        at = end
+        if slug == "" { continue }
+        let name = slug.clone()
+        let n: u64 = 0
+        while used.contains(name) {
+            n += 1
+            name = "$slug-$n"
+        }
+        used.push(name.clone())
+        out.push(page[from..open])
+        out.push(" id=\"${html.escape_attr(name)}\"")
+        from = open
+    }
+    out.push(page[from..page.len()])
+    out
+}
+
+/// Letters of any language and digits, in lower case, with `-` for spaces.
+fn slug_of(text: str) -> str {
+    let out = ""
+    for c in std.text.lower(text.trim()).chars() {
+        let code: u32 = c + 0
+        if code == 32 || code == 45 { out.push("-") }
+        else if code == 95 || std.text.is_alphanumeric(c) || (std.text.mark_kind(c) is .Some(_)) { out.push(std.text.from_scalar(c)) }
+    }
+    out
 }
 
 fn highlight_blocks(page: str) -> str {

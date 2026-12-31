@@ -40,6 +40,7 @@ fn Vm.yaml_value(mut vm: Vm, doc: yaml.Doc, node: yaml.NodeId) -> Value {
             if doc.scalar_style(id) != .Plain { return vm.str(move s) }
             if doc.is_null(id) { return .Null }
             if doc.as_bool(id) is .Some(b) { return .Bool(b) }
+            if doc.as_i64(id) is .Some(n) { return .Num(n.to_f64()) }
             if doc.as_f64(id) is .Some(n) { return .Num(n) }
             if is_plain_date(s) { return vm.new_obj(.Date(parse_date_text(s)), [], []) }
             vm.str(move s)
@@ -174,7 +175,10 @@ pub fn Vm.paginate(mut vm: Vm, list: Value, opts: Value) -> Value fails { Fault 
         let number: Value = if n == 1 && pattern.contains("[...page]") { .Undefined } else { vm.str(std.text.show(n)) }
         vm.put_str(p, "page", number)
         let url = vm.fill_route(pattern, p)?
-        urls.push(vm.str(url_join(vm.site.base, url)))
+        let address = url_join(vm.site.base, url)
+        // A page is a folder with an index.html, so its address ends in a slash. `[page].json` is a file.
+        if !address.ends_with("/") && !pattern.contains("].") { address.push("/") }
+        urls.push(vm.str(address))
         params.push(p)
     }
     let out: Vec<Value> = []

@@ -90,8 +90,8 @@ test "markdown pages use their layout" {
 
 test "pagination and rest routes" {
     let src = "---\nexport function getStaticPaths({ paginate }) { return paginate([1, 2, 3], { pageSize: 2 }) }\nconst { page } = Astro.props;\n---\n{page.data.join()}|{page.currentPage}/{page.lastPage}|{page.url.prev}|{page.url.next}|{Astro.url.pathname}"
-    assert built([("src/pages/n/[...page].astro", src.clone())], "n/index.html") == "<!DOCTYPE html>\n1,2|1/2||/n/2|/n/\n"
-    assert built([("src/pages/n/[...page].astro", src.clone())], "n/2/index.html") == "<!DOCTYPE html>\n3|2/2|/n||/n/2/\n"
+    assert built([("src/pages/n/[...page].astro", src.clone())], "n/index.html") == "<!DOCTYPE html>\n1,2|1/2||/n/2/|/n/\n"
+    assert built([("src/pages/n/[...page].astro", src.clone())], "n/2/index.html") == "<!DOCTYPE html>\n3|2/2|/n/||/n/2/\n"
 }
 
 test "endpoints, public files, assets, base and sitemap" {
@@ -158,4 +158,19 @@ test "the starter site builds" {
         if r is .Err(e) { assert std.text.show(e) == "" }
         assert (std.sys.Fs.read_text("s/dist/notes/hello/index.html") catch { _ => "" }).contains("<strong>Markdown</strong>")
     }
+}
+
+test "values in YAML have the types they are written with" {
+    let data = "whole: 46\nlist: [118, 2.5]\nminus: -3\nplus: +7\nhex: 0x1F\nbig: 1e3\nquoted: \"5\"\ntext: 5 km\nyes: true\nnone: ~\nday: 2024-05-01\n"
+    let index = "---\nimport d from '../d.yaml';\n---\n{Object.values(d).map((v) => typeof v + ' ')}{d.whole + d.list[0] + d.minus + d.plus + d.hex + d.big} {d.none === null} {d.day.getTime()}"
+    let out = built([("src/d.yaml", data), ("src/pages/index.astro", index)], "index.html")
+    assert out == "<!DOCTYPE html>\nnumber object number number number number string string boolean object object 1199  1714521600000\n"
+}
+
+test "headings in any language can be linked to" {
+    let page = "# Что взять?\n\n## Что взять?\n\n### *A* & `b_c` d\n\n<h2 id=\"own\">Own</h2>\n\n## 日本語\n\n    <h2>\n"
+    let layout = "---\nconst { headings } = Astro.props;\n---\n{headings.map((h) => h.depth + '#' + h.slug + '(' + h.text + ') ')}<slot />"
+    let out = built([("src/L.astro", layout), ("src/pages/index.md", "---\nlayout: ../L.astro\n---\n$page")], "index.html")
+    assert out.contains("1#что-взять(Что взять?) 2#что-взять-1(Что взять?) 3#a--b_c-d(A &amp; b_c d) 2#own(Own) 2#日本語(日本語) ")
+    assert out.contains("<h2 id=\"что-взять-1\">Что взять?</h2>")
 }

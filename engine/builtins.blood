@@ -205,7 +205,7 @@ fn is_text_method(name: str) -> bool {
         "charAt" | "charCodeAt" | "codePointAt" | "at" | "indexOf" | "lastIndexOf" | "includes" | "startsWith" | "endsWith" | "slice" => true
         "substring" | "substr" | "split" | "trim" | "trimStart" | "trimEnd" | "toUpperCase" | "toLowerCase" => true
         "toLocaleUpperCase" | "toLocaleLowerCase" | "replace" | "replaceAll" | "repeat" | "padStart" | "padEnd" | "concat" => true
-        "match" | "matchAll" | "search" | "normalize" | "localeCompare" | "toString" | "valueOf" => true
+        "match" | "matchAll" | "search" | "normalize" | "localeCompare" | "toString" | "toLocaleString" | "valueOf" => true
         _ => false
     }
 }
@@ -287,7 +287,7 @@ fn Vm.text_method(mut vm: Vm, s: str, name: str, args: Vec<Value>) -> Value fail
     let first = arg(args, 0)
     let second = arg(args, 1)
     match name {
-        "toString" | "valueOf" => vm.str(s.clone())
+        "toString" | "toLocaleString" | "valueOf" => vm.str(s.clone())
         "normalize" => vm.str(normal_form(s, if first is .Undefined { "NFC" } else { vm.text_of(first) })?)
         "trim" => vm.str(s.trim())
         "trimStart" => vm.str(std.text.trim_start(s))
@@ -1147,6 +1147,7 @@ fn Vm.math(mut vm: Vm, name: str, args: Vec<Value>) -> Value fails { Fault } {
         "sinh" => std.f64.sinh(x)
         "cosh" => std.f64.cosh(x)
         "tanh" => std.f64.tanh(x)
+        "imul" => (to_int32(x).to_i64() * to_int32(vm.num_of(arg(args, 1))).to_i64() & 0xFFFF_FFFF).to_u32().to_i32().to_f64()
         "hypot" => {
             let r: f64 = 0.0
             for a in args { r = std.f64.hypot(r, vm.num_of(a)) }
