@@ -9,7 +9,7 @@ pub enum Native {
     ConsoleNs, MapNs, SetNs, ErrorNs, RegExpNs, UrlNs, ResponseNs, ParamsNs
     IntlNs, DateFormatNs, NumberFormatNs, CollatorNs, PluralNs, IsFinite, StructuredClone
     ParseInt, ParseFloat, IsNaN, EncodeUriComponent, EncodeUri, DecodeUriComponent
-    GetCollection, GetEntry, RenderEntry, Identity, Paginate, SlotHas, SlotRender, Redirect, Image, Code
+    GetCollection, GetEntry, RenderEntry, Identity, Paginate, SlotHas, SlotRender, Redirect, Seo, Image, Code
 }
 
 @derive(Copy)
@@ -154,8 +154,30 @@ pub struct Page {
     pub css: Vec<u32> = []
     pub scripts: Vec<str> = []
     pub islands: bool = false
+    /// What `Astro.seo` said about the page.
+    pub seo: Value = .Undefined
+    /// The frontmatter of the text the page is about.
+    pub matter: Value = .Undefined
+    /// How many collection entries the page shows in full. Only a page about one has its facts.
+    pub shown: u64 = 0
     /// Where `Astro.redirect` sends the visitor.
     pub redirect: str = ""
+}
+
+/// How the site presents itself; see `seo.blood`.
+pub struct SeoSettings {
+    pub on: bool = true
+    pub name: str = ""
+    /// What `<title>` says, with `%s` for the title of the page.
+    pub template: str = ""
+    pub description: str = ""
+    pub image: str = ""
+    pub author: str = ""
+    pub twitter: str = ""
+    pub org: str = ""
+    pub logo: str = ""
+    pub same_as: Vec<str> = []
+    pub llms: bool = true
 }
 
 /// What the settings file says; see `settings.blood`.
@@ -181,6 +203,8 @@ pub struct Config {
     /// Styles this small are cheaper inside the page than as a request of their own.
     pub inline_css: u64 = 4096
     pub highlight: bool = true
+    pub lang: str = ""
+    pub seo: SeoSettings = SeoSettings {}
     /// Serving a preview rather than building.
     pub dev: bool = false
 }

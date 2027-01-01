@@ -1,0 +1,414 @@
+/// What search engines, link previews and assistants read: titles, descriptions, canonical
+/// addresses, structured data and `llms.txt`. Only what a page does not say itself is added.
+namespace orbita
+
+/// What `Astro.seo({ .. })` may say.
+const SEO_KEYS: [str; 10] = ["title", "description", "image", "type", "author", "published", "modified", "noindex", "faq", "canonical"]
+
+/// Where the breadcrumbs of a page go once the titles of the pages above it are known.
+const CRUMBS: str = "<!--orbita:crumbs-->"
+
+/// What the rest of the site needs to know about a finished page.
+pub struct PageInfo {
+    pub url: str
+    pub title: str
+    pub description: str
+    pub noindex: bool
+    pub modified: str
+    /// Things worth fixing, such as `no <h1>`.
+    pub notes: Vec<str>
+}
+
+/// The additions to one page.
+pub struct Dressing {
+    /// Goes first in the head: how to read the page at all.
+    pub first: str
+    pub head: str
+    pub info: PageInfo
+}
+
+/// Remembers what `Astro.seo({ .. })` says about the page. The page runs before its layout, so
+/// the first word wins and a layout can give defaults.
+pub fn Vm.describe_page(mut vm: Vm, v: Value) fails { Fault } {
+    let .Obj(id) = v else { fail fault("`Astro.seo` needs an object such as `{ title, description }`", 0) }
+    for k in vm.objs[id.to_u64()].keys {
+        let name = vm.a.text(k).to_owned()
+        let known: Vec<str> = []
+        for x in SEO_KEYS { known.push(x.clone()) }
+        if !known.contains(name) { fail fault("`Astro.seo` does not know `$name`; it takes ${std.text.join(known, ", ")}", 0) }
+    }
+    if vm.page.seo is .Undefined { vm.page.seo = vm.plain() }
+    let said = vm.page.seo
+    for n in SEO_KEYS {
+        let x = vm.prop(v, n)
+        if !is_nullish(x) && is_nullish(vm.prop(said, n)) { vm.put_str(said, n, x) }
+    }
+}
+
+/// The first of `names` that `data` has.
+fn Vm.first_of(mut vm: Vm, data: Value, names: [str]) -> Value {
+    for n in names {
+        let v = vm.prop(data, n)
+        if !is_nullish(v) { return v }
+    }
+    .Undefined
+}
+
+/// What is known about the page: its frontmatter, then whatever `Astro.seo` said.
+fn Vm.page_facts(mut vm: Vm) -> Value {
+    let out = vm.plain()
+    let m = vm.page.matter
+    if m is .Obj(_) {
+        let found: Vec<(str, Value)> = [
+            ("title", vm.prop(m, "title")),
+            ("description", vm.first_of(m, ["description", "summary", "excerpt"])),
+            ("image", vm.first_of(m, ["image", "cover"])),
+            ("published", vm.first_of(m, ["published", "pubDate", "publishedAt", "date"])),
+            ("modified", vm.first_of(m, ["modified", "updated", "updatedDate"])),
+            ("author", vm.prop(m, "author")),
+            ("noindex", vm.prop(m, "noindex")),
+        ]
+        for f in found { if !is_nullish(f.1) { vm.put_str(out, f.0, f.1) } }
+    }
+    if vm.page.seo is .Obj(_) { vm.assign_from(out, vm.page.seo) }
+    out
+}
+
+/// A date as ISO text, and anything else as it is.
+fn Vm.moment(vm: Vm, v: Value) -> str {
+    if is_nullish(v) { return "" }
+    if v is .Obj(id) { if vm.objs[id.to_u64()].kind is .Date(ms) { return if ms.is_nan() { "" } else { iso_text(ms) } } }
+    vm.text_of(v)
+}
+
+fn Vm.full_address(mut vm: Vm, v: Value) -> str {
+    let text = if vm.kind(v) is .Some(.Plain) { vm.option(v, "src") } else if is_nullish(v) { "" } else { vm.text_of(v) }
+    if text == "" || text.contains("://") { return text }
+    let base = if vm.site.base == "/" { "/" } else { "${vm.site.base}/" }
+    "${split_origin(vm.site.site).0}${if text.starts_with(base) { text.clone() } else { url_join(vm.site.base, if text.starts_with("/") { text.clone() } else { "/$text" }) }}"
+}
+
+/// Works out what a finished page still lacks.
+pub fn Vm.dress(mut vm: Vm, body: str) -> Dressing needs { std.sys.Fs } fails { Fault } {
+    let path = vm.page.path.clone()
+    let info = PageInfo { url: path.clone(), title: "", description: "", noindex: true, modified: "", notes: [] }
+    if vm.page.redirect != "" || !vm.site.seo.on {
+        // The site still wants to know what the page is called.
+        info.noindex = vm.page.redirect != ""
+        return Dressing { first: "", head: "", info }
+    }
+    let top = find_text(body, "</head>", 0)
+    // Without a head its elements stand at the beginning, mixed with the rest.
+    let head = if top is .Some(i) { body[0..i].clone() } else { body.clone() }
+    let first = ""
+    if !head.contains("<meta charset") && meta(head, "content-type") == "" { first.push("<meta charset=\"utf-8\">") }
+    if meta(head, "viewport") == "" { first.push("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">") }
+    let s = vm.site.seo.clone()
+    let facts = vm.page_facts()
+    let lost = path == "/404" || path == "/500"
+    let h1 = inner(body, "h1", 0)
+    let own = inner(head, "title", 0)
+    let name = vm.option(facts, "title")
+    let title = if name != "" { name.clone() } else if own != "" { own.clone() } else if h1 != "" { h1.clone() } else { s.name.clone() }
+    let said = meta(head, "description")
+    let about = vm.option(facts, "description")
+    if about == "" { about = if said != "" { said.clone() } else if path == "/" && s.description != "" { s.description.clone() } else { opening(body) } }
+    let hidden = lost || truthy(vm, vm.prop(facts, "noindex")) || meta(head, "robots").contains("noindex")
+    let modified = vm.moment(vm.prop(facts, "modified"))
+    let published = vm.moment(vm.prop(facts, "published"))
+    info = PageInfo { url: path.clone(), title: title.clone(), description: about.clone(), noindex: hidden, modified: if modified == "" { published.clone() } else { modified.clone() }, notes: [] }
+    if !hidden { info.notes = faults(body, title, about) }
+
+    let out = ""
+    if own == "" && title != "" {
+        let shown = if s.template != "" && path != "/" && title != s.name { s.template.replace("%s", title) } else { title.clone() }
+        out.push("<title>${html.escape_text(shown)}</title>")
+    }
+    let add: Vec<(str, str)> = []
+    if said == "" { add.push(("description", about.clone())) }
+    if hidden && meta(head, "robots") == "" { add.push(("robots", "noindex")) }
+    let address = ""
+    if vm.site.site != "" && !lost {
+        let canonical = vm.option(facts, "canonical")
+        address = if canonical == "" { vm.text_of(vm.page.url) } else { vm.full_address(vm.str(canonical)) }
+        if !has_link(head, "canonical") { out.push("<link rel=\"canonical\" href=\"${html.escape_attr(address)}\">") }
+    }
+    let kind = vm.option(facts, "type")
+    if kind == "" { kind = if published != "" { "article" } else { "website" } }
+    let picture = vm.full_address(vm.prop(facts, "image"))
+    if picture == "" && s.image != "" { picture = vm.full_address(vm.str(s.image.clone())) }
+    let author = vm.option(facts, "author")
+    if author == "" { author = s.author.clone() }
+    if !lost {
+        add.push(("og:type", kind.clone()))
+        add.push(("og:title", title.clone()))
+        add.push(("og:description", about.clone()))
+        add.push(("og:url", address.clone()))
+        add.push(("og:site_name", s.name.clone()))
+        add.push(("og:image", picture.clone()))
+        if kind == "article" {
+            add.push(("article:published_time", published.clone()))
+            add.push(("article:modified_time", modified.clone()))
+        }
+        add.push(("author", author.clone()))
+        add.push(("twitter:card", if picture == "" { "summary" } else { "summary_large_image" }))
+        add.push(("twitter:site", s.twitter.clone()))
+    }
+    for m in add {
+        if m.1 == "" || meta(head, m.0) != "" { continue }
+        let key = if m.0.contains(":") && !m.0.starts_with("twitter") { "property" } else { "name" }
+        out.push("<meta $key=\"${m.0}\" content=\"${html.escape_attr(m.1)}\">")
+    }
+    if !has_link(head, "icon") {
+        for f in ["favicon.svg", "favicon.ico", "favicon.png"] {
+            if !vm.is_file("public/$f") { continue }
+            out.push("<link rel=\"icon\" href=\"${html.escape_attr(url_join(vm.site.base, "/$f"))}\">")
+            break
+        }
+    }
+    if address != "" && !hidden && !body.contains("application/ld+json") {
+        let things: Vec<Value> = []
+        if path == "/" {
+            things.push(vm.thing("WebSite", [("name", if s.name == "" { title.clone() } else { s.name.clone() }), ("url", address.clone()), ("description", about.clone())]))
+            if s.org != "" {
+                let org = vm.thing("Organization", [("name", s.org.clone()), ("url", address.clone())])
+                if s.logo != "" {
+                    let logo = vm.str(vm.full_address(vm.str(s.logo.clone())))
+                    vm.put_str(org, "logo", logo)
+                }
+                if s.same_as.len() > 0 {
+                    let list: Vec<Value> = []
+                    for x in s.same_as { list.push(vm.str(x.clone())) }
+                    let all = vm.array(move list)
+                    vm.put_str(org, "sameAs", all)
+                }
+                things.push(org)
+            }
+        }
+        if kind == "article" {
+            let a = vm.thing("Article", [("headline", title.clone()), ("description", about.clone()), ("url", address.clone()), ("image", picture.clone()), ("datePublished", published.clone()), ("dateModified", modified.clone())])
+            if author != "" {
+                let who = vm.thing("Person", [("name", author.clone())])
+                vm.put_str(a, "author", who)
+            }
+            things.push(a)
+        }
+        let faq = vm.prop(facts, "faq")
+        if !is_nullish(faq) { things.push(vm.faq_thing(faq)?) }
+        for t in things {
+            let context = vm.str("https://schema.org")
+            let whole = vm.plain()
+            vm.put_str(whole, "@context", context)
+            vm.assign_from(whole, t)
+            out.push("<script type=\"application/ld+json\">${script_json(vm.json_text(whole, "", 0)?)}</script>")
+        }
+        out.push(CRUMBS)
+    }
+    Dressing { first, head: out, info }
+}
+
+/// A schema.org object; parts without a value are left out.
+fn Vm.thing(mut vm: Vm, kind: str, parts: Vec<(str, str)>) -> Value {
+    let o = vm.plain()
+    let k = vm.str(kind.clone())
+    vm.put_str(o, "@type", k)
+    for p in parts {
+        if p.1 == "" { continue }
+        let v = vm.str(p.1.clone())
+        vm.put_str(o, p.0, v)
+    }
+    o
+}
+
+/// `[[question, answer], ..]` as a schema.org page of questions.
+fn Vm.faq_thing(mut vm: Vm, faq: Value) -> Value fails { Fault } {
+    let list: Vec<Value> = []
+    if !vm.is_array(faq) { fail fault("`faq` must be a list of `[question, answer]`", 0) }
+    for pair in vm.items(faq) {
+        let two = if vm.is_array(pair) { vm.items(pair) } else { [] }
+        if two.len() != 2 { fail fault("`faq` must be a list of `[question, answer]`", 0) }
+        let q = vm.thing("Question", [("name", plain_text(vm.text_of(two[0])))])
+        let a = vm.thing("Answer", [("text", vm.text_of(two[1]))])
+        vm.put_str(q, "acceptedAnswer", a)
+        list.push(q)
+    }
+    let o = vm.thing("FAQPage", [])
+    let all = vm.array(move list)
+    vm.put_str(o, "mainEntity", all)
+    o
+}
+
+// Reading a finished page
+
+/// The value of one attribute of a tag, or empty.
+fn attr_of(tag: str, name: str) -> str {
+    for quote in ["\"", "'"] {
+        let at = find_text(tag, " $name=$quote", 0) ?? continue
+        let from = at + name.len() + 3
+        let to = find_text(tag, quote, from) ?? continue
+        return unescape_html(tag[from..to].clone())
+    }
+    ""
+}
+
+/// Every opening tag with this name.
+fn tags_named(page: str, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while find_text(page, "<$name", at) is .Some(i) {
+        at = i + name.len() + 1
+        if at >= page.len() { break }
+        let c = page.byte(at)
+        if c != ' ' && c != '>' && c != '/' && c != '\n' { continue }
+        let end = find_text(page, ">", at) ?? break
+        out.push(page[i..end + 1].clone())
+        at = end
+    }
+    out
+}
+
+/// What a `<meta>` says under this name, or empty.
+fn meta(head: str, name: str) -> str {
+    for t in tags_named(head, "meta") {
+        if attr_of(t, "name") == name || attr_of(t, "property") == name || std.text.ascii_lower_str(attr_of(t, "http-equiv")) == name { return attr_of(t, "content") }
+    }
+    ""
+}
+
+fn has_link(head: str, rel: str) -> bool {
+    for t in tags_named(head, "link") { if " ${attr_of(t, "rel")} ".contains(" $rel ") { return true } }
+    false
+}
+
+/// The text of the first `<name>` at or after `from`, on one line.
+fn inner(page: str, name: str, from: u64) -> str {
+    let at = from
+    while find_text(page, "<$name", at) is .Some(i) {
+        at = i + name.len() + 1
+        if at >= page.len() { return "" }
+        let c = page.byte(at)
+        if c != ' ' && c != '>' && c != '\n' { continue }
+        let open = find_text(page, ">", at) ?? return ""
+        let end = find_text(page, "</$name", open) ?? return ""
+        return one_line(plain_text(page[open + 1..end].clone()))
+    }
+    ""
+}
+
+fn one_line(s: str) -> str { std.text.join(std.text.split_whitespace(s), " ") }
+
+/// A description for a page that has none: its first real paragraph, cut at a word.
+fn opening(page: str) -> str {
+    let main = find_text(page, "<main", 0)
+    let at = main ?? 0
+    // What stands below the content is about the site, not the page.
+    let end = find_text(page, if main is .Some(_) { "</main" } else { "<footer" }, at) ?? page.len()
+    while find_text(page, "<p", at) is .Some(i) {
+        if i >= end { break }
+        at = i + 2
+        let text = inner(page[i..page.len()].clone(), "p", 0)
+        if std.text.char_count(text) >= 50 { return clipped(text, 160) }
+    }
+    ""
+}
+
+fn clipped(text: str, most: u64) -> str {
+    if std.text.char_count(text) <= most { return text.clone() }
+    let out = ""
+    for w in std.text.split_whitespace(text) {
+        if std.text.char_count(out) + std.text.char_count(w) + 2 > most { break }
+        if out != "" { out.push(" ") }
+        out.push(w)
+    }
+    while out.ends_with(",") || out.ends_with(":") || out.ends_with(";") { out = out[0..out.len() - 1].clone() }
+    "$out…"
+}
+
+fn faults(body: str, title: str, about: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if title == "" { out.push("no title") }
+    if about == "" { out.push("no description") }
+    let big = tags_named(body, "h1").len()
+    if big == 0 { out.push("no <h1>") }
+    if big > 1 { out.push("more than one <h1>") }
+    for t in tags_named(body, "img") {
+        if !t.contains(" alt") {
+            out.push("an image without alt")
+            break
+        }
+    }
+    out
+}
+
+// The site as a whole
+
+/// Puts breadcrumbs into a page, now that every title is known.
+pub fn Vm.add_crumbs(mut vm: Vm, page: str, url: str, names: Map<str, str>) -> str fails { Fault } {
+    if !page.contains(CRUMBS) { return page.clone() }
+    let parts = url.split("/")
+    let trail: Vec<Value> = []
+    let path = ""
+    for i in 0..parts.len() {
+        if i > 0 {
+            if parts[i] == "" { continue }
+            path.push("/${parts[i]}")
+        }
+        let here = if path == "" { "/" } else { path.clone() }
+        let name = names.get_cloned(here) ?? continue
+        if here == "/" && vm.site.seo.name != "" { name = vm.site.seo.name.clone() }
+        let slash = if here == "/" { "" } else { "/" }
+        let item = vm.thing("ListItem", [("name", name), ("item", "${split_origin(vm.site.site).0}${url_join(vm.site.base, here)}$slash")])
+        vm.put_str(item, "position", .Num((trail.len() + 1).to_f64()))
+        trail.push(item)
+    }
+    if trail.len() < 2 { return page.replace(CRUMBS, "") }
+    let whole = vm.thing("BreadcrumbList", [("@context", "https://schema.org")])
+    let list = vm.array(move trail)
+    vm.put_str(whole, "itemListElement", list)
+    page.replace(CRUMBS, "<script type=\"application/ld+json\">${script_json(vm.json_text(whole, "", 0)?)}</script>")
+}
+
+/// `llms.txt`: the site in a form that assistants can read at once.
+pub fn Vm.llms_text(vm: Vm, all: Vec<PageInfo>) -> str {
+    let name = vm.site.seo.name.clone()
+    let about = vm.site.seo.description.clone()
+    for p in all {
+        if p.url != "/" { continue }
+        if name == "" { name = p.title.clone() }
+        if about == "" { about = p.description.clone() }
+    }
+    let out = "# ${if name == "" { vm.site.site.clone() } else { name }}\n"
+    if about != "" { out.push("\n> $about\n") }
+    out.push("\n## Pages\n\n")
+    for p in all {
+        if p.noindex || address_matches(vm.site.unlisted, p.url) { continue }
+        let slash = if p.url == "/" { "" } else { "/" }
+        out.push("- [${if p.title == "" { p.url.clone() } else { p.title.clone() }}](${split_origin(vm.site.site).0}${url_join(vm.site.base, p.url)}$slash)")
+        out.push(if p.description == "" { "\n" } else { ": ${p.description}\n" })
+    }
+    out
+}
+
+fn note(mut kinds: Vec<(str, Vec<str>)>, kind: str, url: str) {
+    for i in 0..kinds.len() {
+        if kinds[i].0 == kind { kinds[i].1.push(url.clone()); return }
+    }
+    kinds.push((kind.clone(), [url.clone()]))
+}
+
+/// What is worth fixing across the site, a line for each kind of trouble.
+pub fn site_notes(all: Vec<PageInfo>) -> Vec<str> {
+    let kinds: Vec<(str, Vec<str>)> = []
+    let titles: Map<str, u32> = Map.new()
+    for p in all { if !p.noindex && p.title != "" { titles.insert(p.title.clone(), (titles.get_cloned(p.title) ?? 0) + 1) } }
+    for p in all {
+        for n in p.notes { note(mut kinds, n, p.url) }
+        if !p.noindex && (titles.get_cloned(p.title) ?? 0) > 1 { note(mut kinds, "the same title as another page", p.url) }
+    }
+    let out: Vec<str> = []
+    for k in kinds {
+        let shown = std.text.join(k.1.slice(0, std.num.min(k.1.len(), 5)), ", ")
+        out.push("${k.0}: $shown${if k.1.len() > 5 { " and ${k.1.len() - 5} more" } else { "" }}")
+    }
+    out
+}

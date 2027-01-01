@@ -23,6 +23,8 @@ A setting with a wrong name or a wrong kind of value stops the build, and the me
 | --- | --- | --- |
 | `site` | The address of the finished site | No sitemap, no `robots.txt` |
 | `base` | The folder the site is published under, such as `/docs` | `/` |
+| `lang` | The language of your pages, for `<html lang>` | What the page says |
+| `seo` | Names and defaults for [search engines and assistants](../seo/), or `false` | On |
 | `outDir` | Where the finished site is written | `dist` |
 | `redirects` | Old addresses and where they lead: `{ "/old": "/new/" }` | |
 | `sitemap` | `false` for none, or `{ exclude: ["/drafts/*"] }` | On when there is a `site` |

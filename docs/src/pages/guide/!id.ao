@@ -12,7 +12,7 @@ const { page, pages, next } = Astro.props;
 const { Content, headings } = await render(page);
 const parts = headings.filter((h) => h.depth === 2);
 ---
-<Base title={`${page.data.title} | Orbita`} description={page.data.summary}>
+<Base title={page.data.title} description={page.data.summary}>
   <div class="layout">
     <nav aria-label="Guide">
       <ul>

@@ -925,6 +925,10 @@ pub fn Vm.call_native(mut vm: Vm, n: Native, args: Vec<Value>, this: Value) -> V
             if n == .SlotHas { return .Bool(!(v is .Undefined)) }
             if vm.is_callable(v) { vm.call(v, vm.items(arg(args, 1)), .Undefined)? } else { v }
         }
+        .Seo => {
+            vm.describe_page(first)?
+            .Undefined
+        }
         .Redirect => {
             vm.page.redirect = vm.text_of(first)
             .Undefined

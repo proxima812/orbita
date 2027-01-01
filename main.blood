@@ -53,6 +53,8 @@ fn run_build(folder: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio
         .Ok(report) => {
             for line in report.log { say("  console: $line") }
             for p in report.pages { say("  $p") }
+            if report.notes.len() > 0 { say("\nworth fixing for search engines:") }
+            for n in report.notes { say("  $n") }
             say("\n${report.pages.len()} pages, ${report.files} files, ${(report.bytes + 1023) / 1024} KB in ${started.elapsed_ms()} ms")
             0
         }

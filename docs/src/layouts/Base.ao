@@ -2,26 +2,15 @@
 import { link, repo } from "../lib/site";
 
 interface Props { title: string; description?: string }
-const { title, description = "A static site engine written in Blood." } = Astro.props;
+const { title, description } = Astro.props;
+Astro.seo({ title, description });
 const here = Astro.url.pathname;
 const nav = [["/guide/start/", "Guide"], ["/#examples", "Examples"], ["/guide/differences/", "Compared with Astro"]];
 ---
 <!DOCTYPE html>
-<html lang="en">
+<html>
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content={description} />
     <meta name="generator" content={Astro.generator} />
-    <title>{title}</title>
-    <link rel="canonical" href={Astro.url.href} />
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta property="og:url" content={Astro.url.href} />
-    <meta property="og:image" content={new URL(link("/preview.png"), Astro.site).href} />
-    <meta name="twitter:card" content="summary_large_image" />
-    <link rel="icon" href={link("/favicon.svg")} type="image/svg+xml" />
   </head>
   <body>
     <header>

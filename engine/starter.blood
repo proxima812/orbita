@@ -2,19 +2,16 @@
 namespace orbita
 
 const STARTER: [(str, str); 7] = [
-    ("orbita.config.ts", "import { defineConfig } from \"orbita/config\";\n\n// Every setting is optional. Put your own address here before you publish.\nexport default defineConfig({\n  site: \"https://example.com\",\n});\n"),
+    ("orbita.config.ts", "import { defineConfig } from \"orbita/config\";\n\n// Every setting is optional. Put your own address here before you publish.\nexport default defineConfig({\n  site: \"https://example.com\",\n  lang: \"en\",\n});\n"),
     (".gitignore", "dist/\n"),
     (".vscode/settings.json", "{\n  \"files.associations\": { \"*.ao\": \"astro\" }\n}\n"),
     ("src/layouts/Base.ao", r###"---
-const { title } = Astro.props;
+// The title, the description and the rest of the head are filled in when the site is built.
+Astro.seo({ title: Astro.props.title });
 ---
 <!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title}</title>
-  </head>
+<html>
+  <head></head>
   <body>
     <main><slot /></main>
   </body>

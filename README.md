@@ -65,7 +65,8 @@ Each one is a folder you can copy and change: `./orbita dev examples/gym`.
 - **Content collections** from Markdown, YAML and JSON, with highlighted code
 - **Islands**: a module that loads at once, when idle, when visible or on a media query
 - **Preview** that reloads the browser and shows mistakes with the file, the line and the code around it
-- **Extras**: endpoints such as `feed.xml.js`, redirects, a sitemap, and assets named by their content
+- **Search engines and assistants**: titles, descriptions, sharing tags, structured data, a sitemap, `robots.txt` and `llms.txt` without asking
+- **Extras**: endpoints such as `feed.xml.js`, redirects, and assets named by their content
 
 ## What it is not
 
@@ -81,6 +82,7 @@ Component scripts run in a small interpreter for a subset of JavaScript that als
 | `engine/interp.blood`, `builtins.blood`, `dates.blood`, `format.blood`, `regex.blood`, `url.blood` | Run the script: values, functions, text, lists, dates, `Intl`, regular expressions, addresses |
 | `engine/render.blood`, `css.blood` | Write HTML, fill slots, scope styles, place islands |
 | `engine/content.blood`, `markdown.blood` | Collections, frontmatter, Markdown and code colours |
+| `engine/seo.blood` | What pages tell search engines, link previews and assistants |
 | `engine/load.blood`, `settings.blood` | Find and link imports, read and check the settings |
 | `engine/site.blood`, `dev.blood`, `main.blood` | Routes, the build, the preview server, the command line |
 

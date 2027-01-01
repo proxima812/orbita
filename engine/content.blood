@@ -131,6 +131,8 @@ pub fn Vm.get_entry(mut vm: Vm, args: Vec<Value>) -> Value {
 pub fn Vm.render_entry(mut vm: Vm, e: Value) -> Value fails { Fault } {
     let .Num(n) = vm.prop(e, "*entry*") else { fail fault("`render` needs an entry from a collection", 0) }
     let i = n.to_u64()
+    vm.page.shown += 1
+    vm.page.matter = if vm.page.shown == 1 { vm.entries[i].data } else { .Undefined }
     if vm.entries[i].page == 0 {
         let page = markdown_html(vm.entries[i].body, vm.site.highlight)
         vm.entries[i].page = vm.a.store(move page)
