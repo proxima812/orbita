@@ -1,5 +1,5 @@
 // Finds links to pages, files and headings that are not there.
-//   node tests/links.mjs docs/dist orbita
+//   node tests/links.mjs docs/dist proximity
 import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 

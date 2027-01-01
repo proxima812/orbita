@@ -1,5 +1,5 @@
 /// A whole site: the routes under `src/pages` and the build.
-namespace orbita
+namespace proximity
 
 /// What stopped a build, ready to be shown to a person.
 pub struct Failure { pub msg: str, pub place: Option<Place> }
@@ -180,7 +180,7 @@ fn Output.put(mut o: Output, path: str, move bytes: Vec<u8>) needs { std.sys.Fs 
     } catch { std.sys.IoError { .. } => fail fault("cannot write `$path` into the output folder", 0) }
 }
 
-/// Builds the site in `site.root` into its output folder, without `orbita-pack`.
+/// Builds the site in `site.root` into its output folder, without `proximity-pack`.
 pub fn build(move site: Config) -> Report needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
     let w = write_site(move site)?
     finish(w)?
@@ -342,12 +342,12 @@ fn sitemap(site: Config, pages: Vec<PageInfo>) -> str {
 }
 
 /// Where a preview keeps its bundled scripts.
-const DEV_DIR: str = ".orbita/dev"
+const DEV_DIR: str = ".proximity/dev"
 
 /// What a preview answers for one address.
 pub enum Answer {
     Page(str)
-    /// A page whose scripts `orbita-pack` has to bundle first: the page, its file, what to ask.
+    /// A page whose scripts `proximity-pack` has to bundle first: the page, its file, what to ask.
     Unpacked(str, str, Packing)
     /// body, content type
     File(Vec<u8>, str)

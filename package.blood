@@ -1,9 +1,9 @@
-/// `orbita`: a content-first static site engine written in Blood. It reads `.ao`
+/// `proximity`: a content-first static site engine written in Blood. It reads `.ao`
 /// components in the style of Astro, runs their frontmatter in a built-in script interpreter and writes plain HTML.
 Package {
-    name: "orbita"
-    version: "0.3.0-alpha"
-    entry: "orbita.main"
+    name: "proximity"
+    version: "0.4.0-alpha"
+    entry: "proximity.main"
     deps: [
         Dep { name: "md", source: .Blood }
         Dep { name: "yaml", source: .Blood }

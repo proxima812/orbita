@@ -1,8 +1,8 @@
 [package]
-name = "orbita-pack"
+name = "proximity-pack"
 version = "0.4.0-alpha"
 edition = "2024"
-description = "Bundles and shrinks what Orbita builds"
+description = "Bundles and shrinks what Proximity builds"
 license = "MIT"
 publish = false
 

@@ -31,7 +31,7 @@ const blocks = { s: "Soft, eager metals", p: "Everything from air to lead", d: "
       {Object.entries(blocks).map(([block, text]) => <li class={block}><i>{block}</i> {text}</li>)}
     </ul>
     <footer>
-      The numbers come from <a href="https://pubchem.ncbi.nlm.nih.gov/periodic-table/">PubChem</a>, except the years of aluminum and calcium, which count from the first pure metal. The same data <a href={link("/elements.json")}>as JSON</a>. Built with <a href="https://github.com/proxima812/orbita">Orbita</a>.
+      The numbers come from <a href="https://pubchem.ncbi.nlm.nih.gov/periodic-table/">PubChem</a>, except the years of aluminum and calcium, which count from the first pure metal. The same data <a href={link("/elements.json")}>as JSON</a>. Built with <a href="https://github.com/proxima812/proximity">Proximity</a>.
     </footer>
   </main>
 </Page>

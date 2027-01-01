@@ -89,7 +89,7 @@ const questions = [
     <div>{questions.map(([q, a]) => <details><summary>{q}</summary><p>{a}</p></details>)}</div>
   </section>
 
-  <footer>Overhang does not exist. It is an example of a site built with <a href="https://github.com/proxima812/orbita">Orbita</a>.</footer>
+  <footer>Overhang does not exist. It is an example of a site built with <a href="https://github.com/proxima812/proximity">Proximity</a>.</footer>
 </Page>
 
 <style>

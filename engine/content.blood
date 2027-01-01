@@ -1,5 +1,5 @@
 /// Content collections: Markdown and data files under `src/content/<collection>/`.
-namespace orbita
+namespace proximity
 
 /// Turns YAML text into a value. `pos` is where the text begins, for error positions.
 pub fn Vm.yaml_text(mut vm: Vm, text: str, pos: u32) -> Value fails { Fault } {

@@ -21,7 +21,7 @@ Anything in braces is evaluated and written into the page. Text is escaped. `nul
 
 ## Props and slots
 
-`Astro.props` holds what the component was given. Declare `interface Props`, and your editor and `orbita check` [watch over every use](../types/). `<slot />` marks where its children go, and named slots let a parent fill several places:
+`Astro.props` holds what the component was given. Declare `interface Props`, and your editor and `proximity check` [watch over every use](../types/). `<slot />` marks where its children go, and named slots let a parent fill several places:
 
 ```astro
 ---
@@ -57,7 +57,7 @@ Small stylesheets are written into the page. Anything over 4 KB becomes a file t
 
 Components end in `.ao`. Files that end in `.astro` work the same way, so you can bring components over from Astro before you rename them. If both `index.ao` and `index.astro` exist, the build stops and asks you to remove one.
 
-Inside, the format is Astro's, so an editor that knows Astro can colour these files. In VS Code, install the Astro extension and add this to `.vscode/settings.json`. Sites made with `orbita new` already have it. [Types and hints](../types/) says how to get hints as well.
+Inside, the format is Astro's, so an editor that knows Astro can colour these files. In VS Code, install the Astro extension and add this to `.vscode/settings.json`. Sites made with `proximity new` already have it. [Types and hints](../types/) says how to get hints as well.
 
 ```json
 { "files.associations": { "*.ao": "astro" } }

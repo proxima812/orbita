@@ -91,7 +91,7 @@ fn problem(text: String) -> std::io::Error {
 
 impl Plugin for Sources {
     fn name(&self) -> Cow<'static, str> {
-        "orbita".into()
+        "proximity".into()
     }
 
     fn register_hook_usage(&self) -> HookUsage {

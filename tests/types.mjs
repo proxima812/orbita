@@ -1,14 +1,14 @@
-// Checks `orbita check` with a real TypeScript: what is right passes, and every mistake is
+// Checks `proximity check` with a real TypeScript: what is right passes, and every mistake is
 // found in the file a person wrote.
-//   npm install --no-save typescript && node tests/types.mjs ./orbita
+//   npm install --no-save typescript && node tests/types.mjs ./proximity
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const orbita = resolve(process.argv[2] ?? "./orbita");
+const proximity = resolve(process.argv[2] ?? "./proximity");
 const compiler = resolve(process.argv[3] ?? "node_modules/typescript");
-const dir = mkdtempSync(join(tmpdir(), "orbita-types-"));
+const dir = mkdtempSync(join(tmpdir(), "proximity-types-"));
 cpSync(compiler, join(dir, "node_modules/typescript"), { recursive: true });
 
 let failed = 0;
@@ -17,12 +17,12 @@ const check = (what, ok, more = "") => {
   if (!ok) { failed++; if (more) console.log(more); }
 };
 const run = (...args) => {
-  const r = spawnSync(orbita, args, { encoding: "utf8", cwd: dir });
+  const r = spawnSync(proximity, args, { encoding: "utf8", cwd: dir });
   return { code: r.status, text: r.stdout + r.stderr };
 };
 
 const good = {
-  "orbita.config.ts": `import { defineConfig } from "orbita/config";
+  "proximity.config.ts": `import { defineConfig } from "proximity/config";
 export default defineConfig({
   site: "https://example.com",
   env: { LIMIT: 3 },
@@ -46,7 +46,7 @@ const { title, size = 1 } = Astro.props;
 <section class:list={["card", { big: size > 1 }]} @click="x" x-on:click.prevent=go><h2>{title}</h2><slot /></section>
 <style>section { color: red }</style>`,
   "src/pages/index.ao": `---
-import { getCollection } from "orbita:content";
+import { getCollection } from "proximity:content";
 import Card from "@parts/Card.ao";
 import hours from "@data/hours.yaml";
 import dot from "@images/dot.svg";
@@ -83,7 +83,7 @@ if (!post) return Astro.redirect("/");
 ---
 <h1>{post.data.title} {id}</h1><Content />`,
   "src/pages/list/!page.ao": `---
-import type { Page } from "orbita";
+import type { Page } from "proximity";
 export function getStaticPaths({ paginate }) { return paginate([1, 2, 3], { pageSize: 2 }); }
 const { page } = Astro.props;
 const same: Page<number> = page;
@@ -103,8 +103,8 @@ const write = (site, files) => {
 write("good", good);
 let r = run("check", "good");
 check("a right site passes", r.code === 0 && r.text.includes("no mistakes"), r.text);
-check("the types are kept out of Git", readFileSync(join(dir, "good/.orbita/.gitignore"), "utf8") === "*\n");
-check("collections are typed by their schema", readFileSync(join(dir, "good/.orbita/site.d.ts"), "utf8").includes('blog: { title: string; date: Date; level: "easy" | "hard"; tags?: string[]; author?: { name: string }; links?: { url: string }[] }'));
+check("the types are kept out of Git", readFileSync(join(dir, "good/.proximity/.gitignore"), "utf8") === "*\n");
+check("collections are typed by their schema", readFileSync(join(dir, "good/.proximity/site.d.ts"), "utf8").includes('blog: { title: string; date: Date; level: "easy" | "hard"; tags?: string[]; author?: { name: string }; links?: { url: string }[] }'));
 r = run("build", "good");
 check("and it builds", r.code === 0, r.text);
 
@@ -121,7 +121,7 @@ const mistakes = [
   ["a mistake in an attribute of an element", "src/pages/index.ao", 'alt=""', "alt={{}}", "not assignable to type 'Text'", "src/pages/index.ao:18:24"],
   ["a param that is not in the address", "src/pages/blog/!id.ao", "Astro.params.id", "Astro.params.slug", "Property 'slug' does not exist", "src/pages/blog/!id.ao:8:33"],
   ["props that getStaticPaths does not give", "src/pages/blog/!id.ao", "const { post }", "const { pots: post }", "Property 'pots' does not exist", "src/pages/blog/!id.ao:6:9"],
-  ["a setting of the wrong kind", "orbita.config.ts", "LIMIT: 3 }", "LIMIT: 3 }, lang: 5", "`lang` must be text, not 5", "orbita.config.ts"],
+  ["a setting of the wrong kind", "proximity.config.ts", "LIMIT: 3 }", "LIMIT: 3 }, lang: 5", "`lang` must be text, not 5", "proximity.config.ts"],
   ["a field missing in an entry", "src/content/blog/a.md", "title: First\n", "", "needs `title`, text", "src/content/blog/a.md:1:1"],
   ["a field spelled wrong in an entry", "src/content/blog/a.md", "tags:", "tgas:", "did you mean `tags`?", "src/content/blog/a.md:5:1"],
   ["a date that is none", "src/content/blog/a.md", "2026-01-02", "soon", "must be a date such as 2026-01-31, not `soon`", "src/content/blog/a.md:3:1"],
@@ -135,7 +135,7 @@ for (const [what, file, from, to, said, where] of mistakes) {
 }
 
 r = run("new", "fresh");
-check("a new site passes", run("check", "fresh").code === 0 && existsSync(join(dir, "fresh/.orbita/orbita.d.ts")), run("check", "fresh").text);
+check("a new site passes", run("check", "fresh").code === 0 && existsSync(join(dir, "fresh/.proximity/proximity.d.ts")), run("check", "fresh").text);
 
 if (process.env.KEEP) console.log(dir); else rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : "\nall right");

@@ -1,5 +1,5 @@
 /// Whole sites, built in memory: what comes out for a given set of source files.
-namespace orbita
+namespace proximity
 
 /// Builds the given files and answers the text of one output file, or the error.
 fn built(files: Vec<(str, str)>, want: str) -> str { site_file(files, want, false) }
@@ -103,7 +103,7 @@ test "pagination and rest routes" {
 
 test "endpoints, public files, assets, base and sitemap" {
     let files: Vec<(str, str)> = [
-        ("orbita.config.json", "{ \"site\": \"https://ex.com\", \"base\": \"/docs\", \"sitemap\": true, \"redirects\": { \"/old\": \"/docs/\" } }"),
+        ("proximity.config.json", "{ \"site\": \"https://ex.com\", \"base\": \"/docs\", \"sitemap\": true, \"redirects\": { \"/old\": \"/docs/\" } }"),
         ("public/robots.txt", "ok"),
         ("public/.well-known/security.txt", "hidden"),
         ("src/logo.svg", "<svg/>"),
@@ -152,7 +152,7 @@ test "a failed build keeps the previous output" {
 
 test "the output folder can never be a source folder" {
     for bad in ["src", "public", ".", "..", "src/x", "/"] {
-        assert built([("orbita.config.json", "{ \"outDir\": \"$bad\" }"), ("src/pages/index.ao", "x")], "index.html").contains("`outDir` cannot be")
+        assert built([("proximity.config.json", "{ \"outDir\": \"$bad\" }"), ("src/pages/index.ao", "x")], "index.html").contains("`outDir` cannot be")
     }
 }
 

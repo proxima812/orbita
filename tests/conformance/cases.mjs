@@ -494,7 +494,7 @@ isNaN(undefined) && !isNaN("") && isFinite(null)
 "1234567.891".replace(/\B(?=(\d{3})+(?!\d))/g, ",")
 `.trim().split(/\n(?!line2)/);
 
-// Every way a page is likely to show a date, in the languages Orbita knows.
+// Every way a page is likely to show a date, in the languages Proximity knows.
 const moments = ["2024-03-05T09:05:07Z", "2023-12-31T15:00:00Z", "2024-09-10T00:30:00Z", "2024-05-01T12:00:00Z"];
 const dates = [
   "", "dateStyle: 'full'", "dateStyle: 'long'", "dateStyle: 'medium'", "dateStyle: 'short'",

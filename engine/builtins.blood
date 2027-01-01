@@ -1,5 +1,5 @@
 /// Properties, methods and global functions that scripts expect to exist.
-namespace orbita
+namespace proximity
 
 const GLOBALS: [(str, Native); 31] = [
     ("Object", .ObjectNs), ("Array", .ArrayNs), ("Math", .MathNs), ("JSON", .JsonNs), ("Number", .NumberNs),

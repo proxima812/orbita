@@ -1,10 +1,10 @@
-/// Types for editors and for `orbita check`. Everything goes to `.orbita/`: what the engine
+/// Types for editors and for `proximity check`. Everything goes to `.proximity/`: what the engine
 /// provides, what the collections hold, and every component rewritten as TypeScript, so that its
 /// props are known wherever it is used.
-namespace orbita
+namespace proximity
 
 /// The folder with everything the engine makes for itself.
-const OWN_DIR: str = ".orbita"
+const OWN_DIR: str = ".proximity"
 
 /// A change that turns a piece of a component into TypeScript.
 pub struct Mark { pub from: u64, pub to: u64, pub with: str }
@@ -61,10 +61,10 @@ pub fn typed_component(path: str, text: str) -> Vec<Typed> fails { Fault } {
     let here = "$OWN_DIR/types/$path"
     let t = Typed { source: path.clone(), path: "$here.tsx", text: "", copied: [] }
     let params = params_type(path)
-    let props = if declares(script, "Props") { "Props" } else if exports_name(script, "getStaticPaths") { "import(\"orbita\").PropsOf<typeof getStaticPaths>" } else { "Record<string, any>" }
-    t.text.push("/* Made by Orbita from $path. */ declare const Astro: import(\"orbita\").AstroGlobal<$props, $params>; declare const Orbita: typeof Astro;")
+    let props = if declares(script, "Props") { "Props" } else if exports_name(script, "getStaticPaths") { "import(\"proximity\").PropsOf<typeof getStaticPaths>" } else { "Record<string, any>" }
+    t.text.push("/* Made by Proximity from $path. */ declare const Astro: import(\"proximity\").AstroGlobal<$props, $params>; declare const Proximity: typeof Astro;")
     let own: Vec<Mark> = []
-    if paths_argument(script) is .Some(i) { own.push(Mark { from: from + i, to: from + i, with: ": import(\"orbita\").PathsOptions" }) }
+    if paths_argument(script) is .Some(i) { own.push(Mark { from: from + i, to: from + i, with: ": import(\"proximity\").PathsOptions" }) }
     t.carry(text, from, to, own)
     t.text.push("\n;<>")
     t.carry(text, rest, text.len(), marks)
@@ -150,14 +150,14 @@ fn Vm.site_types(mut vm: Vm) -> str {
     for s in vm.site.collections { names.push(s.0.clone()) }
     for e in vm.entries { if !names.contains(e.collection) { names.push(e.collection.clone()) } }
     let address = vm.site.site != ""
-    let out = "// What this site holds. Made by Orbita, changed on every build.\n\ndeclare module \"orbita:content\" {\n  interface Collections {\n"
+    let out = "// What this site holds. Made by Proximity, changed on every build.\n\ndeclare module \"proximity:content\" {\n  interface Collections {\n"
     for n in names {
         let fields: Option<Vec<Field>> = .None
         for s in vm.site.collections { if s.0 == n { fields = .Some(s.1.clone()) } }
         let all = fields ?? vm.seen_fields(n)
         out.push("    ${key_text(n)}: ${fields_type(all)};\n")
     }
-    out.push("  }\n}\n\ndeclare module \"orbita\" {\n  type Site = ${if address { "URL" } else { "undefined" }};\n}\n\ndeclare global {\n  interface ImportMetaEnv {\n")
+    out.push("  }\n}\n\ndeclare module \"proximity\" {\n  type Site = ${if address { "URL" } else { "undefined" }};\n}\n\ndeclare global {\n  interface ImportMetaEnv {\n")
     out.push("    readonly SITE: ${if address { "string" } else { "undefined" }};\n")
     for e in vm.site.env {
         let kind = if e.1.starts_with("\"") { "string" } else if e.1 == "true" || e.1 == "false" { "boolean" } else { "number" }
@@ -180,10 +180,10 @@ fn Vm.typescript_settings(vm: Vm, components: Vec<str>) -> str {
     TSCONFIG.replace("PATHS", std.text.join(paths, ",\n")).replace("FILES", std.text.join(files, ", "))
 }
 
-/// What `orbita check` gives to TypeScript: the settings of the project without the components
+/// What `proximity check` gives to TypeScript: the settings of the project without the components
 /// themselves, which only the language server can read.
 fn check_settings_of(own: bool) -> str {
-    "{\n  \"extends\": \"${if own { "../tsconfig.json" } else { "./tsconfig.json" }}\",\n  \"files\": [\"./orbita.d.ts\"]\n}\n"
+    "{\n  \"extends\": \"${if own { "../tsconfig.json" } else { "./tsconfig.json" }}\",\n  \"files\": [\"./proximity.d.ts\"]\n}\n"
 }
 
 const TSCONFIG: str = r###"{
@@ -207,17 +207,17 @@ PATHS
     }
   },
   "files": [FILES],
-  "include": ["../src/**/*", "../orbita.config.ts", "./orbita.d.ts", "./site.d.ts", "./types/**/*"]
+  "include": ["../src/**/*", "../proximity.config.ts", "./proximity.d.ts", "./site.d.ts", "./types/**/*"]
 }
 "###
 
 fn image_modules() -> str {
     let out = ""
-    for k in IMAGE_KINDS { out.push("declare module \"*.$k\" {\n  const file: import(\"orbita\").ImageFile;\n  export default file;\n}\n") }
+    for k in IMAGE_KINDS { out.push("declare module \"*.$k\" {\n  const file: import(\"proximity\").ImageFile;\n  export default file;\n}\n") }
     out
 }
 
-/// Writes `.orbita/`, and answers the components in it. Files that did not change are left alone,
+/// Writes `.proximity/`, and answers the components in it. Files that did not change are left alone,
 /// so that editors do not start over.
 pub fn Vm.write_types(mut vm: Vm) -> Vec<Typed> needs { std.sys.Fs } fails { Fault } {
     let root = vm.site.root.clone()
@@ -255,7 +255,7 @@ pub fn Vm.write_types(mut vm: Vm) -> Vec<Typed> needs { std.sys.Fs } fails { Fau
         wanted.push(t.path.clone())
         write_changed(under(root, t.path), t.text)?
     }
-    for t in [("orbita.d.ts", ORBITA_TYPES.replace("IMAGES", image_modules())), ("site.d.ts", vm.site_types()), ("tsconfig.json", vm.typescript_settings(components)), (".gitignore", "*\n")] {
+    for t in [("proximity.d.ts", PROXIMITY_TYPES.replace("IMAGES", image_modules())), ("site.d.ts", vm.site_types()), ("tsconfig.json", vm.typescript_settings(components)), (".gitignore", "*\n")] {
         write_changed(under(root, "$OWN_DIR/${t.0}"), t.1)?
     }
     // Components that are gone must not be found any more.
@@ -265,7 +265,7 @@ pub fn Vm.write_types(mut vm: Vm) -> Vec<Typed> needs { std.sys.Fs } fails { Fau
     all
 }
 
-/// The component a file of `.orbita/types` was made from.
+/// The component a file of `.proximity/types` was made from.
 fn source_of(path: str) -> str {
     let f = std.text.strip_prefix(path, "$OWN_DIR/types/") ?? return ""
     for end in [".ao", ".astro"] { if find_text(f, "$end.", 0) is .Some(i) { return f[0..i + end.len()].clone() } }
@@ -292,7 +292,7 @@ pub fn make_types(move site: Config) -> Vec<Typed> needs { std.sys.Fs } fails { 
     }
 }
 
-// `orbita check`
+// `proximity check`
 
 /// What TypeScript said, with every place moved back to the file a person wrote.
 pub fn read_complaints(said: str, all: Vec<Typed>, root: str) -> Vec<Failure> needs { std.sys.Fs } {
@@ -363,7 +363,7 @@ fn find_typescript(root: str) -> str needs { std.sys.Fs } {
     ""
 }
 
-/// What `orbita check` found.
+/// What `proximity check` found.
 pub struct Checked { pub problems: Vec<Failure>, pub components: u64, pub typescript: bool }
 
 /// Reads every component and has TypeScript check them all.

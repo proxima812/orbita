@@ -1,6 +1,6 @@
 /// The syntax tree shared by scripts and templates. Every node is a small `Copy` value that
 /// names its children by index, so the interpreter can walk the tree while it mutates the heap.
-namespace orbita
+namespace proximity
 
 /// A run of node ids inside `Ast.extra`.
 @derive(Copy)

@@ -7,17 +7,17 @@ import Greeting from "@components/Greeting.ao";
 import source from "@components/Greeting.ao?raw";
 import { examples, link, repo } from "@lib/site";
 
-const version = Astro.generator.replace("Orbita v", "");
+const version = Astro.generator.replace("Proximity v", "");
 const guide = (await getCollection("guide")).sort((a, b) => a.data.order - b.data.order);
 ---
-<Base title="Orbita, a static site engine written in Blood">
+<Base title="Proximity, a static site engine written in Blood">
   <main>
     <section class="intro">
       <div>
-        <h1>Sites from components, in one small program</h1>
+        <h1>Sites from components, without Node.js</h1>
         <p>
-          Orbita reads <code>.ao</code> files, components in the format of Astro, runs the script at the top of each one while it builds,
-          and writes plain HTML. It needs no Node.js and no package folder.
+          Proximity reads <code>.ao</code> files, components in the format of Astro, runs the script at the top of each one while it builds,
+          and writes plain HTML. It is two small programs, with nothing else to install.
         </p>
         <p><a href={link("/guide/start/")}>Start with the guide</a></p>
         <p class="stage">Version {version}. Alpha software can change from one version to the next.</p>

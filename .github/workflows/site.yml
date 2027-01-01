@@ -67,16 +67,16 @@ jobs:
         run: |
           cargo test --release --locked
           cargo build --release --locked
-          cp target/release/orbita-pack ..
+          cp target/release/proximity-pack ..
 
       - name: Build the documentation and the examples
         run: |
-          blood build orbita.main --release -o orbita
-          node tests/bundling.mjs ./orbita
+          blood build proximity.main --release -o proximity
+          node tests/bundling.mjs ./proximity
           npm install --prefix "$RUNNER_TEMP/ts" --no-audit --no-fund --ignore-scripts typescript@6.0.3
-          node tests/types.mjs ./orbita "$RUNNER_TEMP/ts/node_modules/typescript"
-          sh examples/build.sh ./orbita
-          node tests/links.mjs docs/dist orbita
+          node tests/types.mjs ./proximity "$RUNNER_TEMP/ts/node_modules/typescript"
+          sh examples/build.sh ./proximity
+          node tests/links.mjs docs/dist proximity
 
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.ref == 'refs/heads/main'

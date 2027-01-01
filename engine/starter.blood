@@ -1,12 +1,12 @@
-/// The site `orbita new` writes.
-namespace orbita
+/// The site `proximity new` writes.
+namespace proximity
 
 const STARTER: [(str, str); 9] = [
-    ("orbita.config.ts", "import { defineConfig } from \"orbita/config\";\n\n// Every setting is optional. Put your own address here before you publish.\nexport default defineConfig({\n  site: \"https://example.com\",\n  lang: \"en\",\n});\n"),
-    (".gitignore", "dist/\n.orbita/\nnode_modules/\n"),
+    ("proximity.config.ts", "import { defineConfig } from \"proximity/config\";\n\n// Every setting is optional. Put your own address here before you publish.\nexport default defineConfig({\n  site: \"https://example.com\",\n  lang: \"en\",\n});\n"),
+    (".gitignore", "dist/\n.proximity/\nnode_modules/\n"),
     (".vscode/settings.json", "{\n  \"files.associations\": { \"*.ao\": \"astro\" }\n}\n"),
     (".vscode/extensions.json", "{\n  \"recommendations\": [\"astro-build.astro-vscode\"]\n}\n"),
-    ("tsconfig.json", "{\n  \"extends\": \"./.orbita/tsconfig.json\"\n}\n"),
+    ("tsconfig.json", "{\n  \"extends\": \"./.proximity/tsconfig.json\"\n}\n"),
     ("src/layouts/Base.ao", r###"---
 interface Props { title: string }
 

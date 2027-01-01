@@ -30,7 +30,7 @@ writeFileSync(
   new URL("../conformance_tests.blood", import.meta.url),
   `/// Written by tests/conformance/generate.mjs, do not edit. The expressions are in cases.mjs next
 /// to it and the answers come from Node.
-namespace orbita
+namespace proximity
 
 fn answers() -> Vec<(str, str)> {
     [

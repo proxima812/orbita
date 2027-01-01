@@ -1,6 +1,6 @@
 /// Keeps a component's styles to itself: every selector gains an attribute that only the
 /// component's own elements carry.
-namespace orbita
+namespace proximity
 
 /// Rewrites `css` so its rules match only elements with the attribute `attr`. Comments go away.
 pub fn scope_css(css: str, attr: str) -> str {

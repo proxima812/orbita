@@ -1,9 +1,9 @@
 dist/
 dist.tmp/
 *.exe
-/orbita
-/orbita-pack
+/proximity
+/proximity-pack
 .blood/
-.orbita/
+.proximity/
 node_modules/
 packer/target/

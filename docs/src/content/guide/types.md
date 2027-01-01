@@ -3,15 +3,15 @@ title: Types and hints
 order: 8
 summary: Hints in your editor, and one command that checks the whole site.
 ---
-Every part of a site has a type: the settings, the props of your components, the fields of your collections, the params of a page, `Astro` itself. Your editor uses them for hints, and `orbita check` uses them to find mistakes before your visitors do.
+Every part of a site has a type: the settings, the props of your components, the fields of your collections, the params of a page, `Astro` itself. Your editor uses them for hints, and `proximity check` uses them to find mistakes before your visitors do.
 
 ## Hints in the editor
 
-In VS Code, install the [Astro extension](https://marketplace.visualstudio.com/items?itemName=astro-build.astro-vscode), which knows this file format. A site made with `orbita new` needs nothing else. It has two small files for this, which you can add to an older site:
+In VS Code, install the [Astro extension](https://marketplace.visualstudio.com/items?itemName=astro-build.astro-vscode), which knows this file format. A site made with `proximity new` needs nothing else. It has two small files for this, which you can add to an older site:
 
 ```json
 // tsconfig.json
-{ "extends": "./.orbita/tsconfig.json" }
+{ "extends": "./.proximity/tsconfig.json" }
 ```
 
 ```json
@@ -19,7 +19,7 @@ In VS Code, install the [Astro extension](https://marketplace.visualstudio.com/i
 { "files.associations": { "*.ao": "astro" } }
 ```
 
-The types are in `.orbita/`, which Orbita writes on every build and, while `orbita dev` runs, every time you save. To write them without doing anything else, run `orbita types`. The folder keeps itself out of Git.
+The types are in `.proximity/`, which Proximity writes on every build and, while `proximity dev` runs, every time you save. To write them without doing anything else, run `proximity types`. The folder keeps itself out of Git.
 
 When the extension starts, it may say that it cannot find Astro. That is true, and you can close the message.
 
@@ -27,7 +27,7 @@ When the extension starts, it may say that it cannot find Astro. That is true, a
 
 ```sh
 npm install --save-dev typescript
-orbita check
+proximity check
 ```
 
 This reads every component and has TypeScript check them all: props that are missing or misspelled, fields that no entry has, scripts for the browser. Nothing is built. Each mistake is shown with its place in your own file:
@@ -41,13 +41,13 @@ error: Property 'title' is missing in type '{}' but required in type 'Props'. (T
     13 | </main>
 ```
 
-The command answers with an error code, so it can guard a deployment. Without TypeScript it still checks the settings, the collections and whether every component can be read. TypeScript is the only part of Orbita that needs Node.js.
+The command answers with an error code, so it can guard a deployment. Without TypeScript it still checks the settings, the collections and whether every component can be read. TypeScript is the only part of Proximity that needs Node.js.
 
 The rules are strict. To relax one, add it to your `tsconfig.json`:
 
 ```json
 {
-  "extends": "./.orbita/tsconfig.json",
+  "extends": "./.proximity/tsconfig.json",
   "compilerOptions": { "noImplicitAny": false }
 }
 ```
@@ -72,10 +72,10 @@ Without any work of yours, the fields of a collection are read from its entries.
 
 ## Names you can import
 
-`orbita` has the types for your own code: `Page`, `PropsOf`, `GetStaticPaths`, `APIRoute`, `APIContext`, `ImageFile` and `Seo`. `CollectionEntry<"blog">` comes from `astro:content`.
+`proximity` has the types for your own code: `Page`, `PropsOf`, `GetStaticPaths`, `APIRoute`, `APIContext`, `ImageFile` and `Seo`. `CollectionEntry<"blog">` comes from `astro:content`.
 
 ```ts
-import type { APIRoute } from "orbita";
+import type { APIRoute } from "proximity";
 
 export const GET: APIRoute = ({ site }) => new Response(`Hello from ${site}`);
 ```
