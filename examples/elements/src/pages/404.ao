@@ -1,5 +1,5 @@
 ---
-import Page from "../layouts/Page.astro";
+import Page from "../layouts/Page.ao";
 import { link } from "../lib/elements";
 ---
 <Page title="Not discovered yet" description="This page does not exist.">

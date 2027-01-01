@@ -106,7 +106,7 @@ pub fn highlight(code: str, lang: str) -> str {
     out.push("><code>")
     let known = match lang {
         "" | "text" | "txt" | "plain" => ""
-        "html" | "astro" | "vue" | "svelte" | "xml" => "tsx"
+        "html" | "ao" | "astro" | "vue" | "svelte" | "xml" => "tsx"
         _ => lang
     }
     let lines = std.text.trim_end(code).split("\n")

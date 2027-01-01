@@ -3,11 +3,11 @@ title: Components
 order: 2
 summary: Scripts, markup, props, slots and scoped styles.
 ---
-A component is a file with a script between `---` lines and markup below it. The script runs once for every place the component appears, while the site is being built.
+A component is an `.ao` file with a script between `---` lines and markup below it. The script runs once for every place the component appears, while the site is being built.
 
 ```astro
 ---
-import Card from "../components/Card.astro";
+import Card from "../components/Card.ao";
 const books = ["Solaris", "Roadside Picnic"];
 ---
 <ul>
@@ -51,3 +51,13 @@ Small stylesheets are written into the page. Anything over 4 KB becomes a file t
 ## Attributes
 
 `class:list` accepts text, lists and objects, and `style` accepts an object. An attribute whose value is `false`, `null` or `undefined` is left out.
+
+## File names and editors
+
+Components end in `.ao`. Files that end in `.astro` work the same way, so you can bring components over from Astro before you rename them. If both `index.ao` and `index.astro` exist, the build stops and asks you to remove one.
+
+Inside, the format is Astro's, so an editor that knows Astro can colour these files. In VS Code, install the Astro extension and add this to `.vscode/settings.json`. Sites made with `orbita new` already have it.
+
+```json
+{ "files.associations": { "*.ao": "astro" } }
+```

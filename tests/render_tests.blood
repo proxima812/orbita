@@ -5,8 +5,8 @@ namespace orbita
 fn page(src: str) -> str {
     let vm = Vm.new(Config {})
     let r: Result<str, Fault> = try {
-        let unit = vm.add_unit("src/pages/index.astro", .Component)
-        vm.parse_unit(unit, "src/pages/index.astro", src)?
+        let unit = vm.add_unit("src/pages/index.ao", .Component)
+        vm.parse_unit(unit, "src/pages/index.ao", src)?
         let p = vm.render_page(unit, "/", "/", .Undefined, vm.plain())?
         let head = if p.css == "" { "" } else { "<style>${p.css}</style>" }
         assemble(p, head)
@@ -36,7 +36,7 @@ test "attributes" {
 
 test "styles are scoped to their component" {
     let out = page("<html><head></head><body><h1>x</h1></body></html>\n<style>h1, .a > b:hover { color: red } :global(p) i {} @media (min-width: 1px) { h1 { top: 0 } }</style>")
-    let mark = "data-o-${short_hash(std.bytes.of_str("src/pages/index.astro"))[0..6]}"
+    let mark = "data-o-${short_hash(std.bytes.of_str("src/pages/index.ao"))[0..6]}"
     assert out.contains("<h1 $mark>x</h1>")
     assert out.contains("h1[$mark], .a[$mark] > b[$mark]:hover { color: red }")
     assert out.contains("p i[$mark] {}")
@@ -70,7 +70,7 @@ test "unfinished files never crash the engine" {
     while n <= WHOLE.len() {
         if WHOLE.is_char_boundary(n) {
             let a = Ast.new()
-            let r: Result<Parsed, Fault> = try { parse_component(mut a, "x.astro", WHOLE[0..n].clone())? }
+            let r: Result<Parsed, Fault> = try { parse_component(mut a, "x.ao", WHOLE[0..n].clone())? }
             if n == WHOLE.len() { assert r is .Ok(_) }
             if r is .Err(e) { assert a.locate(e.pos) is .Some(_) }
         }

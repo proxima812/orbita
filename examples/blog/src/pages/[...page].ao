@@ -1,6 +1,6 @@
 ---
-import Base from "../layouts/Base.astro";
-import Ride from "../components/Ride.astro";
+import Base from "../layouts/Base.ao";
+import Ride from "../components/Ride.ao";
 import { about, allRides, climb, count } from "../lib/site";
 
 export async function getStaticPaths({ paginate }) {

@@ -1,5 +1,5 @@
 ---
-import Base from "../layouts/Base.astro";
+import Base from "../layouts/Base.ao";
 import { link } from "../lib/site";
 ---
 <Base title="Page not found | Orbita">

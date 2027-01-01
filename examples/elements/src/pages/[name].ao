@@ -1,7 +1,7 @@
 ---
-import Page from "../layouts/Page.astro";
-import Orbitals from "../components/Orbitals.astro";
-import Shells from "../components/Shells.astro";
+import Page from "../layouts/Page.ao";
+import Orbitals from "../components/Orbitals.ao";
+import Shells from "../components/Shells.ao";
 import { elements, link, pageOf, place } from "../lib/elements";
 
 export function getStaticPaths() {

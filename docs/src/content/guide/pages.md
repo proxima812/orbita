@@ -3,7 +3,7 @@ title: Pages and routes
 order: 3
 summary: Fixed addresses, parameters, pagination and other files.
 ---
-Every file in `src/pages` becomes an address. `about.astro` is `/about/`, `index.astro` is the folder itself, and `404.astro` is written as `404.html`. Files and folders that begin with `_` are skipped.
+Every file in `src/pages` becomes an address. `about.ao` is `/about/`, `index.ao` is the folder itself, and `404.ao` is written as `404.html`. Files and folders that begin with `_` are skipped.
 
 ## Parameters
 
@@ -26,7 +26,7 @@ const { name } = Astro.props;
 
 ## Pagination
 
-`getStaticPaths` receives a `paginate` function. In a file named `news/[...page].astro`, this makes `/news/`, `/news/2/` and so on:
+`getStaticPaths` receives a `paginate` function. In a file named `news/[...page].ao`, this makes `/news/`, `/news/2/` and so on:
 
 ```js
 export async function getStaticPaths({ paginate }) {

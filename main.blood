@@ -2,6 +2,7 @@
 namespace orbita
 
 const HELP: str = "orbita $VERSION - a static site engine written in Blood
+Alpha: file formats and settings can change between versions.
 
 Usage:
   orbita new <folder>        Create a small site to start from

@@ -3,6 +3,8 @@ title: Getting started
 order: 1
 summary: Build the program, make a site and preview it.
 ---
+Orbita is alpha software: file formats and settings can change between versions, and the [release notes](https://github.com/proxima812/orbita/releases) say what did. Try it on a small site first.
+
 Orbita is one executable. For Windows there is a ready one in the [latest release](https://github.com/proxima812/orbita/releases/latest).
 
 Building it yourself needs [Blood](https://github.com/anomalyco/blood) 0.0.28 and the C toolchain Blood links with (clang, plus the Visual Studio Build Tools on Windows).

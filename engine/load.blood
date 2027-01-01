@@ -2,7 +2,7 @@
 /// runs, so rendering itself never touches the disk.
 namespace orbita
 
-pub const VERSION: str = "0.2.0"
+pub const VERSION: str = "0.3.0-alpha"
 
 /// The folder part of a `/`-separated path.
 pub fn dir_of(path: str) -> str { path[0..(std.text.rfind(path, "/") ?? 0)].clone() }
@@ -77,9 +77,13 @@ fn Vm.resolve_import(vm: Vm, from: str, spec: str, pos: u32) -> str needs { std.
     }
     let path = clean_path(raw) ?? fail fault("`$spec` points outside the project", pos)
     if vm.is_file(path) { return path }
-    for tail in [".ts", ".js", ".mjs", ".astro", ".orbita", ".json", "/index.ts", "/index.js", "/index.astro"] {
+    for tail in [".ts", ".js", ".mjs", ".ao", ".astro", ".json", "/index.ts", "/index.js", "/index.ao", "/index.astro"] {
         let p = "$path$tail"
         if vm.is_file(p) { return p }
+    }
+    if path.ends_with(".astro") {
+        let renamed = "${path[0..path.len() - 6]}.ao"
+        if vm.is_file(renamed) { fail fault("cannot find `$spec`, but there is `$renamed`", pos) }
     }
     fail fault("cannot find `$spec`; looked for `$path`", pos)
 }
@@ -94,7 +98,7 @@ pub fn Vm.load(mut vm: Vm, path: str, pos: u32) -> u32 needs { std.sys.Fs } fail
     }
     let text = vm.read_source(path, pos)?
     let kind: UnitKind = match ext_of(path) {
-        "astro" | "orbita" => .Component
+        "ao" | "astro" => .Component
         "js" | "ts" | "mjs" | "mts" => .Script
         "md" | "markdown" => .Markdown
         "css" => .Style
@@ -266,7 +270,7 @@ fn Vm.import_value(mut vm: Vm, id: u32, path: str, spec: str, pos: u32) -> Value
         return o
     }
     let known = match ext_of(file) {
-        "astro" | "orbita" | "js" | "ts" | "mjs" | "mts" | "md" | "markdown" | "css" | "json" | "yaml" | "yml" => true
+        "ao" | "astro" | "js" | "ts" | "mjs" | "mts" | "md" | "markdown" | "css" | "json" | "yaml" | "yml" => true
         _ => false
     }
     if want == "?url" || !known {

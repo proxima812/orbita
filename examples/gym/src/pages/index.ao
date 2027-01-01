@@ -1,6 +1,6 @@
 ---
-import Page from "../layouts/Page.astro";
-import Wall from "../components/Wall.astro";
+import Page from "../layouts/Page.ao";
+import Wall from "../components/Wall.ao";
 import routes from "../data/routes.yaml";
 import hours from "../data/hours.yaml";
 import prices from "../data/prices.json";

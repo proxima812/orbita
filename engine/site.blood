@@ -64,7 +64,7 @@ pub struct Target { pub url: str, pub params: Value, pub props: Value }
 pub fn route_of(file: str) -> Option<Route> {
     let ext = ext_of(file)
     let endpoint = ext == "js" || ext == "ts" || ext == "mjs"
-    if !endpoint && ext != "astro" && ext != "orbita" && ext != "md" { return .None }
+    if !endpoint && ext != "ao" && ext != "astro" && ext != "md" { return .None }
     let path = file[0..file.len() - ext.len() - 1].clone()
     let parts = path.split("/")
     for p in parts { if p.starts_with("_") { return .None } }
@@ -87,6 +87,17 @@ pub fn find_routes(root: str) -> Vec<Route> needs { std.sys.Fs } {
         }
     }
     out
+}
+
+/// Two files for one address are a mistake: a leftover `index.astro` would hide behind `index.ao`.
+fn no_twins(routes: Vec<Route>) fails { Fault } {
+    for i in 0..routes.len() {
+        for k in 0..i {
+            if routes[i].pattern == routes[k].pattern && routes[i].endpoint == routes[k].endpoint {
+                fail fault("`${routes[k].file}` and `${routes[i].file}` are the same page; remove one of them", 0)
+            }
+        }
+    }
 }
 
 /// Lists the pages one route stands for, asking `getStaticPaths` when it has parameters.
@@ -214,7 +225,8 @@ pub fn Vm.set_env(mut vm: Vm) {
 fn Vm.build_all(mut vm: Vm) -> Report needs { std.sys.Fs } fails { Fault } {
     let root = vm.site.root.clone()
     let routes = find_routes(root)
-    if routes.len() == 0 { fail fault("there are no pages: add one as src/pages/index.astro", 0) }
+    if routes.len() == 0 { fail fault("there are no pages: add one as src/pages/index.ao", 0) }
+    no_twins(routes)?
     // Pages are written beside the old output, which stays in place if something fails.
     let final_dir = under(root, vm.site.out)
     let o = Output { dir: "$final_dir.tmp", seen: [], bytes: 0 }
@@ -322,7 +334,9 @@ fn Vm.answer(mut vm: Vm, url: str, head: str) -> Answer needs { std.sys.Fs } fai
     }
     let want = "/$path"
     for r in vm.site.redirects { if "/${clean_path(r.0) ?? ""}" == want { return .Page(redirect_page(r.1)) } }
-    for r in find_routes(root) {
+    let routes = find_routes(root)
+    no_twins(routes)?
+    for r in routes {
         // Only ask a route with parameters when its fixed beginning matches.
         let fixed = r.pattern[0..(find_text(r.pattern, "[", 0) ?? r.pattern.len())].clone()
         let stem = std.text.strip_suffix(fixed, "/") ?? fixed.clone()

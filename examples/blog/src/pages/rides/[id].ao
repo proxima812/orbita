@@ -1,7 +1,7 @@
 ---
 import { render } from "astro:content";
-import Base from "../../layouts/Base.astro";
-import Profile from "../../components/Profile.astro";
+import Base from "../../layouts/Base.ao";
+import Profile from "../../components/Profile.ao";
 import { allRides, climb, count, link, longDate, slug } from "../../lib/site";
 
 export async function getStaticPaths() {

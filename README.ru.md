@@ -2,14 +2,18 @@
 
 [Документация](https://proxima812.github.io/orbita/) (на английском) · [Скачать](https://github.com/proxima812/orbita/releases/latest) · [English version](README.md)
 
-Orbita — генератор статических сайтов, написанный на языке [Blood](https://github.com/anomalyco/blood). Он читает компоненты в формате `.astro`, выполняет их скрипты во время сборки и записывает обычный HTML, который можно выложить на любой хостинг.
+Orbita — генератор статических сайтов, написанный на языке [Blood](https://github.com/anomalyco/blood). Он читает компоненты в формате Astro, выполняет их скрипты во время сборки и записывает обычный HTML, который можно выложить на любой хостинг.
+
+> **Альфа-версия.** Orbita работает и проверяется тестами, но формат файлов и настройки ещё могут меняться от версии к версии. Сам Blood его авторы называют pre-alpha. Прежде чем доверять Orbita большой сайт, попробуйте её на маленьком.
 
 Это один исполняемый файл. Не нужны ни Node.js, ни `node_modules`, а JavaScript попадает на страницы, только если вы сами его туда добавите.
+
+Компонент — это файл `.ao`. Файлы `.astro` тоже работают.
 
 ```astro
 ---
 import { getCollection } from "astro:content";
-import Base from "../layouts/Base.astro";
+import Base from "../layouts/Base.ao";
 
 const posts = await getCollection("blog", ({ data }) => !data.draft);
 ---
@@ -66,8 +70,6 @@ blood build orbita.main --release -o orbita    # в Windows: orbita.exe
 ## Чем Orbita не является
 
 Это не порт Astro, и с его авторами проект не связан. Orbita заимствует формат файлов и идею островов и покрывает только часть возможностей Astro. Компоненты React, Vue и Svelte, пакеты из npm, сборка бандлов, серверный рендеринг и MDX не поддерживаются. Все известные мне отличия перечислены в [сравнении](docs/src/content/guide/differences.md) (на английском).
-
-Проект молодой, а сам Blood его авторы называют pre-alpha. Прежде чем доверять Orbita большой сайт, попробуйте её на маленьком.
 
 ## Как это устроено
 

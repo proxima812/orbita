@@ -1,5 +1,5 @@
 ---
-import Base from "../../layouts/Base.astro";
+import Base from "../../layouts/Base.ao";
 import { allRides, count, link, slug, tagCounts } from "../../lib/site";
 
 const rides = await allRides();

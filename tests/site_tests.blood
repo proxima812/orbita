@@ -21,34 +21,34 @@ fn built(files: Vec<(str, str)>, want: str) -> str {
 
 test "components, props and slots" {
     let card = "---\nconst { title, ...rest } = Astro.props;\n---\n<section {...rest}><h2>{title}</h2><slot name=\"note\">none</slot><slot /></section>"
-    let index = "---\nimport Card from '../Card.astro';\n---\n<Card title=\"Hi\" id=\"c\"><p>body</p><i slot=\"note\">note</i></Card><Card title={'a' + 1} />"
-    let out = built([("src/Card.astro", card), ("src/pages/index.astro", index)], "index.html")
+    let index = "---\nimport Card from '../Card.ao';\n---\n<Card title=\"Hi\" id=\"c\"><p>body</p><i slot=\"note\">note</i></Card><Card title={'a' + 1} />"
+    let out = built([("src/Card.ao", card), ("src/pages/index.ao", index)], "index.html")
     assert out == "<!DOCTYPE html>\n<section id=\"c\"><h2>Hi</h2><i>note</i><p>body</p></section><section><h2>a1</h2>none</section>\n"
 }
 
 test "slots can be inspected and take functions" {
     let list = "---\nconst { items } = Astro.props; const html = await Astro.slots.render('default', [items[0]]);\n---\n{Astro.slots.has('foot') ? 'foot' : 'bare'}<Fragment set:html={html} />"
-    let index = "---\nimport List from '../List.astro';\n---\n<List items={['x']}>{(item) => <li>{item}</li>}</List>"
-    assert built([("src/List.astro", list), ("src/pages/index.astro", index)], "index.html") == "<!DOCTYPE html>\nbare<li>x</li>\n"
+    let index = "---\nimport List from '../List.ao';\n---\n<List items={['x']}>{(item) => <li>{item}</li>}</List>"
+    assert built([("src/List.ao", list), ("src/pages/index.ao", index)], "index.html") == "<!DOCTYPE html>\nbare<li>x</li>\n"
 }
 
 test "dynamic tags and recursion" {
     assert page("---\nconst Tag = 'h3';\n---\n<Tag class=\"t\">x</Tag>") == "<h3 class=\"t\">x</h3>\n"
     let tree = "---\nconst { n } = Astro.props;\n---\n<ul>{n > 0 && <Astro.self n={n - 1} />}</ul>"
-    assert built([("src/Tree.astro", tree), ("src/pages/index.astro", "---\nimport Tree from '../Tree.astro'\n---\n<Tree n={2} />")], "index.html") == "<!DOCTYPE html>\n<ul><ul><ul></ul></ul></ul>\n"
+    assert built([("src/Tree.ao", tree), ("src/pages/index.ao", "---\nimport Tree from '../Tree.ao'\n---\n<Tree n={2} />")], "index.html") == "<!DOCTYPE html>\n<ul><ul><ul></ul></ul></ul>\n"
 }
 
 test "global styles, imported styles and variables" {
     let index = "---\nimport '../base.css';\nconst c = 'red';\n---\n<p>x</p><style is:global>p { top: 0 }</style><style define:vars={{ c }}>p { color: var(--c) }</style>"
-    let out = built([("src/base.css", "/* all */ body { margin: 0 }"), ("src/pages/index.astro", index)], "index.html")
+    let out = built([("src/base.css", "/* all */ body { margin: 0 }"), ("src/pages/index.ao", index)], "index.html")
     assert out.contains("<style>body { margin: 0 }\np { top: 0 }\np[data-o-")
     assert out.contains("<p style=\"--c:red\" data-o-")
 }
 
 test "scripts are shared and islands start themselves" {
     let b = "<button>b</button><script>console.log('once')</script>"
-    let index = "---\nimport B from '../B.astro';\n---\n<body><B /><B /><div client:visible client:module=\"/count.js\" client:props={{ start: 3 }}>3</div><script is:inline>go()</script></body>"
-    let out = built([("src/B.astro", b), ("src/pages/index.astro", index)], "index.html")
+    let index = "---\nimport B from '../B.ao';\n---\n<body><B /><B /><div client:visible client:module=\"/count.js\" client:props={{ start: 3 }}>3</div><script is:inline>go()</script></body>"
+    let out = built([("src/B.ao", b), ("src/pages/index.ao", index)], "index.html")
     assert out.split("console.log('once')").len() == 2
     assert out.contains("<script>go()</script>")
     assert out.contains("<div data-island=\"visible\" data-module=\"/count.js\" data-props=\"{&quot;start&quot;:3}\">3</div>")
@@ -61,7 +61,7 @@ test "modules, data and aliases" {
         ("src/lib/math.ts", "import { base } from './base';\nexport const twice = (n: number) => n * 2 + base;\nexport default 'dflt';"),
         ("src/lib/base.js", "const base = 1; export { base };"),
         ("src/data.json", "{ \"list\": [\"a\", \"b\"] }"),
-        ("src/pages/index.astro", "---\nimport d, { twice as t } from '@/lib/math';\nimport * as all from '../lib/math.ts';\nimport data from '../data.json';\n---\n{t(2)} {d} {all.twice(0)} {data.list.join('-')}"),
+        ("src/pages/index.ao", "---\nimport d, { twice as t } from '@/lib/math';\nimport * as all from '../lib/math.ts';\nimport data from '../data.json';\n---\n{t(2)} {d} {all.twice(0)} {data.list.join('-')}"),
     ]
     assert built(files, "index.html") == "<!DOCTYPE html>\n5 dflt 1 a-b\n"
 }
@@ -70,8 +70,8 @@ test "content collections" {
     let files: Vec<(str, str)> = [
         ("src/content/blog/first.md", "---\ntitle: First\ndate: 2024-03-01\ntags: [a, b]\ndraft: false\n---\n## Part one\n\nSome *text*.\n"),
         ("src/content/blog/second.md", "---\ntitle: \"Second: more\"\ndate: 2024-05-01\ndraft: true\n---\nx\n"),
-        ("src/pages/blog/[id].astro", "---\nimport { getCollection, render } from 'astro:content';\nexport async function getStaticPaths() {\n  const all = await getCollection('blog');\n  return all.map((post) => ({ params: { id: post.id }, props: { post } }));\n}\nconst { post } = Astro.props;\nconst { Content, headings } = await render(post);\n---\n<h1>{post.data.title}</h1><nav>{headings.map((h) => h.slug)}</nav><Content />"),
-        ("src/pages/index.astro", "---\nimport { getCollection } from 'astro:content';\nconst all = await getCollection('blog', ({ data }) => !data.draft);\n---\n{all.map((p) => <a href={`/blog/$${p.id}/`}>{p.data.title} {p.data.date.getFullYear()} {p.data.tags.length}</a>)}"),
+        ("src/pages/blog/[id].ao", "---\nimport { getCollection, render } from 'astro:content';\nexport async function getStaticPaths() {\n  const all = await getCollection('blog');\n  return all.map((post) => ({ params: { id: post.id }, props: { post } }));\n}\nconst { post } = Astro.props;\nconst { Content, headings } = await render(post);\n---\n<h1>{post.data.title}</h1><nav>{headings.map((h) => h.slug)}</nav><Content />"),
+        ("src/pages/index.ao", "---\nimport { getCollection } from 'astro:content';\nconst all = await getCollection('blog', ({ data }) => !data.draft);\n---\n{all.map((p) => <a href={`/blog/$${p.id}/`}>{p.data.title} {p.data.date.getFullYear()} {p.data.tags.length}</a>)}"),
     ]
     assert built(files, "index.html") == "<!DOCTYPE html>\n<a href=\"/blog/first/\">First 2024 2</a>\n"
     let post = built(files, "blog/first/index.html")
@@ -82,7 +82,7 @@ test "content collections" {
 
 test "markdown pages use their layout" {
     let layout = "---\nconst { frontmatter } = Astro.props;\n---\n<title>{frontmatter.title}</title><main><slot /></main>"
-    let out = built([("src/L.astro", layout), ("src/pages/about.md", "---\nlayout: ../L.astro\ntitle: About\n---\n# Hi\n\n```js\nconst a = 1;\n```\n")], "about/index.html")
+    let out = built([("src/L.ao", layout), ("src/pages/about.md", "---\nlayout: ../L.ao\ntitle: About\n---\n# Hi\n\n```js\nconst a = 1;\n```\n")], "about/index.html")
     assert out.contains("<title>About</title><main>")
     assert out.contains("<pre class=\"code\" data-lang=\"js\"><code><i class=\"k\">const</i>")
     assert out.contains("pre.code{")
@@ -90,8 +90,8 @@ test "markdown pages use their layout" {
 
 test "pagination and rest routes" {
     let src = "---\nexport function getStaticPaths({ paginate }) { return paginate([1, 2, 3], { pageSize: 2 }) }\nconst { page } = Astro.props;\n---\n{page.data.join()}|{page.currentPage}/{page.lastPage}|{page.url.prev}|{page.url.next}|{Astro.url.pathname}"
-    assert built([("src/pages/n/[...page].astro", src.clone())], "n/index.html") == "<!DOCTYPE html>\n1,2|1/2||/n/2/|/n/\n"
-    assert built([("src/pages/n/[...page].astro", src.clone())], "n/2/index.html") == "<!DOCTYPE html>\n3|2/2|/n/||/n/2/\n"
+    assert built([("src/pages/n/[...page].ao", src.clone())], "n/index.html") == "<!DOCTYPE html>\n1,2|1/2||/n/2/|/n/\n"
+    assert built([("src/pages/n/[...page].ao", src.clone())], "n/2/index.html") == "<!DOCTYPE html>\n3|2/2|/n/||/n/2/\n"
 }
 
 test "endpoints, public files, assets, base and sitemap" {
@@ -101,8 +101,8 @@ test "endpoints, public files, assets, base and sitemap" {
         ("public/.well-known/security.txt", "hidden"),
         ("src/logo.svg", "<svg/>"),
         ("src/pages/data.json.js", "export function GET({ site }) { return new Response(JSON.stringify({ at: site.href })) }"),
-        ("src/pages/404.astro", "<p>lost</p>"),
-        ("src/pages/index.astro", "---\nimport logo from '../logo.svg';\nimport { Image } from 'astro:assets';\n---\n<Image src={logo} alt=\"\" />{import.meta.env.BASE_URL} {new URL('about', Astro.site).href}"),
+        ("src/pages/404.ao", "<p>lost</p>"),
+        ("src/pages/index.ao", "---\nimport logo from '../logo.svg';\nimport { Image } from 'astro:assets';\n---\n<Image src={logo} alt=\"\" />{import.meta.env.BASE_URL} {new URL('about', Astro.site).href}"),
     ]
     assert built(files, "robots.txt") == "ok"
     assert built(files, ".well-known/security.txt") == "hidden"
@@ -118,14 +118,14 @@ test "endpoints, public files, assets, base and sitemap" {
 test "errors name the file and line" {
     let e = page("---\nconst a = 1;\n---\n<p>{a.b.c}</p>")
     assert e.contains("cannot read `c` of undefined")
-    assert e.contains("src/pages/index.astro:4:")
+    assert e.contains("src/pages/index.ao:4:")
     assert page("<div><p>x</div>").contains("expected `</p>` but found `</div>`")
-    assert built([("src/pages/index.astro", "---\nimport X from './X.astro';\n---\n<X />")], "index.html").contains("cannot find `./X.astro`")
-    assert built([("src/pages/index.astro", "---\nimport r from 'react';\n---\n")], "index.html").contains("packages from npm are not supported")
+    assert built([("src/pages/index.ao", "---\nimport X from './X.ao';\n---\n<X />")], "index.html").contains("cannot find `./X.ao`")
+    assert built([("src/pages/index.ao", "---\nimport r from 'react';\n---\n")], "index.html").contains("packages from npm are not supported")
     assert page("---\nconst a = 1;\n<p></p>").contains("needs another `---`")
     assert page("<Missing />").contains("`Missing` is not defined")
     assert built([("src/a.txt", "")], "x").contains("there are no pages")
-    assert built([("src/pages/[id].astro", "x")], "x").contains("must export `getStaticPaths`")
+    assert built([("src/pages/[id].ao", "x")], "x").contains("must export `getStaticPaths`")
 }
 
 test "a failed build keeps the previous output" {
@@ -134,7 +134,7 @@ test "a failed build keeps the previous output" {
             std.sys.Fs.make_dir_all("s/src/pages")?
             std.sys.Fs.make_dir_all("s/dist")?
             std.sys.write_text("s/dist/index.html", "old")?
-            std.sys.write_text("s/src/pages/index.astro", "{nope}")?
+            std.sys.write_text("s/src/pages/index.ao", "{nope}")?
         }
         assert ok is .Ok(_)
         let r: Result<Report, Failure> = try { build(Config { root: "s" })? }
@@ -145,7 +145,7 @@ test "a failed build keeps the previous output" {
 
 test "the output folder can never be a source folder" {
     for bad in ["src", "public", ".", "..", "src/x", "/"] {
-        assert built([("orbita.config.json", "{ \"outDir\": \"$bad\" }"), ("src/pages/index.astro", "x")], "index.html").contains("`outDir` cannot be")
+        assert built([("orbita.config.json", "{ \"outDir\": \"$bad\" }"), ("src/pages/index.ao", "x")], "index.html").contains("`outDir` cannot be")
     }
 }
 
@@ -163,14 +163,30 @@ test "the starter site builds" {
 test "values in YAML have the types they are written with" {
     let data = "whole: 46\nlist: [118, 2.5]\nminus: -3\nplus: +7\nhex: 0x1F\nbig: 1e3\nquoted: \"5\"\ntext: 5 km\nyes: true\nnone: ~\nday: 2024-05-01\n"
     let index = "---\nimport d from '../d.yaml';\n---\n{Object.values(d).map((v) => typeof v + ' ')}{d.whole + d.list[0] + d.minus + d.plus + d.hex + d.big} {d.none === null} {d.day.getTime()}"
-    let out = built([("src/d.yaml", data), ("src/pages/index.astro", index)], "index.html")
+    let out = built([("src/d.yaml", data), ("src/pages/index.ao", index)], "index.html")
     assert out == "<!DOCTYPE html>\nnumber object number number number number string string boolean object object 1199  1714521600000\n"
 }
 
 test "headings in any language can be linked to" {
     let page = "# Что взять?\n\n## Что взять?\n\n### *A* & `b_c` d\n\n<h2 id=\"own\">Own</h2>\n\n## 日本語\n\n    <h2>\n"
     let layout = "---\nconst { headings } = Astro.props;\n---\n{headings.map((h) => h.depth + '#' + h.slug + '(' + h.text + ') ')}<slot />"
-    let out = built([("src/L.astro", layout), ("src/pages/index.md", "---\nlayout: ../L.astro\n---\n$page")], "index.html")
+    let out = built([("src/L.ao", layout), ("src/pages/index.md", "---\nlayout: ../L.ao\n---\n$page")], "index.html")
     assert out.contains("1#что-взять(Что взять?) 2#что-взять-1(Что взять?) 3#a--b_c-d(A &amp; b_c d) 2#own(Own) 2#日本語(日本語) ")
     assert out.contains("<h2 id=\"что-взять-1\">Что взять?</h2>")
+}
+
+test "files named .astro work too" {
+    let card = ("src/components/Card.astro", "---\nconst { n } = Astro.props;\n---\n<b>{n}</b><style>b { color: red }</style>")
+    let old = "---\nimport Card from '../components/Card.astro';\n---\n<Card n={1} />"
+    let short = "---\nimport Card from '../components/Card';\n---\n<Card n={2} />"
+    let files: Vec<(str, str)> = [card, ("src/pages/index.astro", old), ("src/pages/new.ao", short)]
+    assert built(files.clone(), "index.html").contains(">1</b>")
+    assert built(files, "new/index.html").contains(">2</b>")
+}
+
+test "moving from .astro to .ao goes wrong loudly" {
+    let twins = built([("src/pages/index.astro", "a"), ("src/pages/index.ao", "b")], "index.html")
+    assert twins.contains("`src/pages/index.ao` and `src/pages/index.astro` are the same page")
+    let stale = built([("src/Card.ao", "a"), ("src/pages/index.ao", "---\nimport Card from '../Card.astro';\n---\n<Card />")], "index.html")
+    assert stale.contains("there is `src/Card.ao`")
 }

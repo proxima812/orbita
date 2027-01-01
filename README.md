@@ -2,14 +2,18 @@
 
 [Documentation](https://proxima812.github.io/orbita/) · [Download](https://github.com/proxima812/orbita/releases/latest) · [Русская версия](README.ru.md)
 
-Orbita is a static site engine written in [Blood](https://github.com/anomalyco/blood). It reads `.astro`-style components, runs their scripts while it builds, and writes plain HTML that any host can serve.
+Orbita is a static site engine written in [Blood](https://github.com/anomalyco/blood). It reads components in the format of Astro, runs their scripts while it builds, and writes plain HTML that any host can serve.
+
+> **Alpha.** Orbita works and is tested, but file formats and settings can still change between versions. Blood itself is pre-alpha. Try it on a small site before you trust it with a big one.
 
 It is one executable. There is no Node.js, no `node_modules`, and no JavaScript on your pages unless you put it there.
+
+A component is an `.ao` file. Files named `.astro` work too.
 
 ```astro
 ---
 import { getCollection } from "astro:content";
-import Base from "../layouts/Base.astro";
+import Base from "../layouts/Base.ao";
 
 const posts = await getCollection("blog", ({ data }) => !data.draft);
 ---
@@ -66,8 +70,6 @@ Each one is a folder you can copy and change: `./orbita dev examples/gym`.
 ## What it is not
 
 Orbita is not a port of Astro and is not affiliated with it. It borrows the file format and the idea of islands, and covers part of what Astro does. React, Vue and Svelte components, npm packages, bundling, server rendering and MDX are not supported. The [full comparison](docs/src/content/guide/differences.md) lists every gap I know of.
-
-It is also young, and so is Blood, which calls itself pre-alpha. Try it on a small site before you trust it with a big one.
 
 ## How it works
 

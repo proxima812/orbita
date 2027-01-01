@@ -7,7 +7,7 @@ Orbita borrows Astro's file format and its idea of islands. It is a separate pro
 
 ## What carries over
 
-Component files, layouts, slots, scoped styles, `class:list`, `set:html`, `define:vars`, file routes, `getStaticPaths`, `paginate`, content collections, Markdown layouts, endpoints and `Astro.redirect` behave the way Astro users expect. `Astro` is also available as `Orbita`, and `astro:content` as `orbita:content`.
+Orbita names its components `.ao`, and reads `.astro` files too. Component files, layouts, slots, scoped styles, `class:list`, `set:html`, `define:vars`, file routes, `getStaticPaths`, `paginate`, content collections, Markdown layouts, endpoints and `Astro.redirect` behave the way Astro users expect. `Astro` is also available as `Orbita`, and `astro:content` as `orbita:content`.
 
 ## What is missing
 

@@ -1,6 +1,6 @@
 ---
 import { getCollection, render } from "astro:content";
-import Base from "../../layouts/Base.astro";
+import Base from "../../layouts/Base.ao";
 import { link } from "../../lib/site";
 
 export async function getStaticPaths() {

@@ -1,10 +1,11 @@
 /// The site `orbita new` writes.
 namespace orbita
 
-const STARTER: [(str, str); 6] = [
+const STARTER: [(str, str); 7] = [
     ("orbita.config.json", "{\n  \"site\": \"https://example.com\"\n}\n"),
     (".gitignore", "dist/\n"),
-    ("src/layouts/Base.astro", r###"---
+    (".vscode/settings.json", "{\n  \"files.associations\": { \"*.ao\": \"astro\" }\n}\n"),
+    ("src/layouts/Base.ao", r###"---
 const { title } = Astro.props;
 ---
 <!DOCTYPE html>
@@ -25,15 +26,15 @@ const { title } = Astro.props;
   main { max-width: 42rem; margin: 0 auto; padding: 4rem 1.5rem; }
 </style>
 "###),
-    ("src/pages/index.astro", r###"---
+    ("src/pages/index.ao", r###"---
 import { getCollection } from "astro:content";
-import Base from "../layouts/Base.astro";
+import Base from "../layouts/Base.ao";
 
 const notes = (await getCollection("notes")).sort((a, b) => b.data.date - a.data.date);
 ---
 <Base title="My site">
   <h1>My site</h1>
-  <p>Edit <code>src/pages/index.astro</code> and watch this page change.</p>
+  <p>Edit <code>src/pages/index.ao</code> and watch this page change.</p>
   <ul>
     {notes.map((note) => (
       <li>
@@ -53,9 +54,9 @@ const notes = (await getCollection("notes")).sort((a, b) => b.data.date - a.data
   time { opacity: 0.65; }
 </style>
 "###),
-    ("src/pages/notes/[id].astro", r###"---
+    ("src/pages/notes/[id].ao", r###"---
 import { getCollection, render } from "astro:content";
-import Base from "../../layouts/Base.astro";
+import Base from "../../layouts/Base.ao";
 
 export async function getStaticPaths() {
   const notes = await getCollection("notes");

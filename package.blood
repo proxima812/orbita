@@ -1,8 +1,8 @@
-/// `orbita`: a content-first static site engine written in Blood. It reads `.astro`-style
-/// components, runs their frontmatter in a built-in script interpreter and writes plain HTML.
+/// `orbita`: a content-first static site engine written in Blood. It reads `.ao`
+/// components in the style of Astro, runs their frontmatter in a built-in script interpreter and writes plain HTML.
 Package {
     name: "orbita"
-    version: "0.2.0"
+    version: "0.3.0-alpha"
     entry: "orbita.main"
     deps: [
         Dep { name: "md", source: .Blood }

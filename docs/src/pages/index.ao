@@ -1,12 +1,13 @@
 ---
 import { getCollection } from "astro:content";
 import { Code } from "astro:components";
-import Base from "../layouts/Base.astro";
-import Orbits from "../components/Orbits.astro";
-import Greeting from "../components/Greeting.astro";
-import source from "../components/Greeting.astro?raw";
+import Base from "../layouts/Base.ao";
+import Orbits from "../components/Orbits.ao";
+import Greeting from "../components/Greeting.ao";
+import source from "../components/Greeting.ao?raw";
 import { examples, link, repo } from "../lib/site";
 
+const version = Astro.generator.replace("Orbita v", "");
 const guide = (await getCollection("guide")).sort((a, b) => a.data.order - b.data.order);
 ---
 <Base title="Orbita, a static site engine written in Blood">
@@ -15,10 +16,11 @@ const guide = (await getCollection("guide")).sort((a, b) => a.data.order - b.dat
       <div>
         <h1>Sites from components, in one small program</h1>
         <p>
-          Orbita reads <code>.astro</code>-style files, runs the script at the top of each one while it builds,
+          Orbita reads <code>.ao</code> files, components in the format of Astro, runs the script at the top of each one while it builds,
           and writes plain HTML. It is one executable, with no Node.js and no package folder.
         </p>
         <p><a href={link("/guide/start/")}>Start with the guide</a></p>
+        <p class="stage">Version {version}. Alpha software can change from one version to the next.</p>
       </div>
       <Orbits count={guide.length} />
     </section>
@@ -78,6 +80,7 @@ const guide = (await getCollection("guide")).sort((a, b) => a.data.order - b.dat
   .intro { display: grid; grid-template-columns: 1.2fr 1fr; align-items: center; gap: 3rem; margin-top: 1rem; }
   h1 { font-size: clamp(2.25rem, 5.5vw, 4rem); margin: 0 0 1.25rem; }
   .intro p { max-width: 34rem; font-size: 1.1875rem; }
+  .intro .stage { font-size: 1rem; color: var(--soft); }
   h2 { font-size: 1.5rem; margin: 0 0 1rem; }
   .pair { display: grid; grid-template-columns: 1.2fr 1fr; gap: 2.5rem; }
   .pair > div { min-width: 0; }
