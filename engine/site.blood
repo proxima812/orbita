@@ -61,6 +61,27 @@ pub struct Route {
 /// One page to render.
 pub struct Target { pub url: str, pub params: Value, pub props: Value }
 
+/// One folder or file name with its parameters in brackets: `!id` is `[id]` and `!!path` is
+/// `[...path]`. Names written in brackets, as Astro does, stay as they are.
+fn bracketed(part: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < part.len() {
+        let many = i + 1 < part.len() && part.byte(i) == '!' && part.byte(i + 1) == '!'
+        let start = if many { i + 2 } else { i + 1 }
+        let end = start
+        while end < part.len() && (std.text.is_ascii_alnum(part.byte(end)) || part.byte(end) == '_') { end += 1 }
+        if part.byte(i) != '!' || end == start {
+            out.push_byte(part.byte(i))
+            i += 1
+            continue
+        }
+        out.push_str(if many { "[...${part[start..end]}]" } else { "[${part[start..end]}]" })
+        i = end
+    }
+    out.into_str_lossy()
+}
+
 pub fn route_of(file: str) -> Option<Route> {
     let ext = ext_of(file)
     let endpoint = ext == "js" || ext == "ts" || ext == "mjs"
@@ -69,7 +90,9 @@ pub fn route_of(file: str) -> Option<Route> {
     let parts = path.split("/")
     for p in parts { if p.starts_with("_") { return .None } }
     if !endpoint && parts[parts.len() - 1] == "index" { parts.truncate(parts.len() - 1) }
-    .Some(Route { file: "src/pages/$file", pattern: "/${std.text.join(parts, "/")}", endpoint })
+    let named: Vec<str> = []
+    for p in parts { named.push(bracketed(p)) }
+    .Some(Route { file: "src/pages/$file", pattern: "/${std.text.join(named, "/")}", endpoint })
 }
 
 /// Fixed routes come first, then `[one]`, then `[...many]`, so the most specific one wins.

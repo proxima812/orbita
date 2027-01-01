@@ -54,7 +54,7 @@ const notes = (await getCollection("notes")).sort((a, b) => b.data.date - a.data
   time { opacity: 0.65; }
 </style>
 "###),
-    ("src/pages/notes/[id].ao", r###"---
+    ("src/pages/notes/!id.ao", r###"---
 import { getCollection, render } from "astro:content";
 import Base from "../../layouts/Base.ao";
 

@@ -7,7 +7,7 @@ Every file in `src/pages` becomes an address. `about.ao` is `/about/`, `index.ao
 
 ## Parameters
 
-A name in brackets stands for many pages. The file lists them in `getStaticPaths`:
+A name that begins with `!` stands for many pages. `cities/!city.ao` makes `/cities/kazan/`, `/cities/perm/` and so on. The file lists them in `getStaticPaths`:
 
 ```astro
 ---
@@ -22,11 +22,19 @@ const { name } = Astro.props;
 <h1>{name}</h1>
 ```
 
-`[...path]` matches any number of folders, including none.
+| File | Matches |
+| --- | --- |
+| `!id.ao` | One name: `/first/` |
+| `!year-!id.ao` | Two parameters in one name: `/2026-first/` |
+| `!!path.ao` | Any number of folders, including none: `/`, `/a/`, `/a/b/` |
+
+Astro writes these as `[id]` and `[...path]`. Those names work too.
+
+In a terminal, put such a name in single quotes: `git add 'src/pages/!id.ao'`. Bash gives `!` a meaning of its own.
 
 ## Pagination
 
-`getStaticPaths` receives a `paginate` function. In a file named `news/[...page].ao`, this makes `/news/`, `/news/2/` and so on:
+`getStaticPaths` receives a `paginate` function. In a file named `news/!!page.ao`, this makes `/news/`, `/news/2/` and so on:
 
 ```js
 export async function getStaticPaths({ paginate }) {
