@@ -5,8 +5,8 @@ namespace orbita
 const CONFIG_FILES: [str; 4] = ["orbita.config.ts", "orbita.config.js", "orbita.config.mjs", "orbita.config.json"]
 
 /// Each setting and what it may be: `text`, `bool`, `number`, `list` (of text), `map` (from
-/// names to text, numbers or switches) or `group` (settings of its own, named below it).
-const SETTINGS: [(str, str); 38] = [
+/// names to text, numbers or switches), `names` (from names to paths, or `false`), `schema` or `group` (settings of its own, named below it).
+const SETTINGS: [(str, str); 39] = [
     ("site", "text"),
     ("base", "text"),
     ("outDir", "text"),
@@ -23,8 +23,9 @@ const SETTINGS: [(str, str); 38] = [
     ("seo.organization.name", "text"),
     ("seo.organization.logo", "text"),
     ("seo.organization.sameAs", "list"),
+    ("collections", "schema"),
     ("redirects", "map"),
-    ("alias", "map"),
+    ("alias", "bool|names"),
     ("env", "map"),
     ("sitemap", "bool|group"),
     ("sitemap.exclude", "list"),
@@ -57,8 +58,10 @@ pub fn config_file(root: str) -> Option<str> needs { std.sys.Fs } fails { Failur
 
 /// Settings from the project in `root`, or the defaults when it has no settings file.
 pub fn read_config(root: str, dev: bool) -> Config needs { std.sys.Fs } fails { Failure } {
-    let .Some(file) = config_file(root)? else { return Config { root: root.clone(), dev } }
-    let vm = Vm.new(Config { root: root.clone(), dev })
+    let plain = Config { root: root.clone(), dev }
+    plain.name_folders()
+    let .Some(file) = config_file(root)? else { return plain }
+    let vm = Vm.new(move plain)
     vm.set_env()
     let r: Result<Config, Fault> = try {
         let v = vm.config_value(file)?
@@ -69,6 +72,7 @@ pub fn read_config(root: str, dev: bool) -> Config needs { std.sys.Fs } fails { 
         .Ok(c) => {
             c.root = root.clone()
             c.dev = dev
+            c.name_folders()
             c
         }
         .Err(f) => {
@@ -77,6 +81,29 @@ pub fn read_config(root: str, dev: bool) -> Config needs { std.sys.Fs } fails { 
             fail e
         }
     }
+}
+
+fn has_name(pairs: Vec<(str, str)>, name: str) -> bool {
+    for p in pairs { if p.0 == name { return true } }
+    false
+}
+
+/// Gives every folder in `src/` its short name, unless the settings say something else about
+/// that name, and puts longer names first so that `@ui/icons` wins over `@ui`.
+fn Config.name_folders(mut c: Config) needs { std.sys.Fs } {
+    for name in ["@", "~"] { if !has_name(c.alias, name) { c.alias.push((name.clone(), "src")) } }
+    if c.folder_alias {
+        let found = std.sys.Fs.list(under(c.root, "src")) catch { std.sys.IoError { .. } => [] }
+        for e in found {
+            if e.kind != .Dir || e.name.starts_with(".") || e.name.starts_with("_") { continue }
+            let name = "@${e.name}"
+            if !has_name(c.alias, name) { c.alias.push((name, "src/${e.name}")) }
+        }
+    }
+    let all: Vec<(str, str)> = []
+    for a in c.alias { if a.1 != "" { all.push(a.clone()) } }
+    all.sort_by { x, y => if x.0.len() != y.0.len() { if x.0.len() > y.0.len() { .Less } else { .Greater } } else { std.text.cmp(x.0, y.0) } }
+    c.alias = move all
 }
 
 /// A preview is for reading: nothing is made smaller, and every script keeps its source.
@@ -125,11 +152,23 @@ fn Vm.fits(vm: Vm, v: Value, want: str) -> bool {
             "number" => if v is .Num(n) { n >= 0.0 && n == n.floor() } else { false }
             "list" => vm.is_array(v) && vm.all_plain(v, true)
             "map" => if vm.kind(v) is .Some(.Plain) { vm.all_plain(v, false) } else { false }
+            "names" => vm.is_names(v)
             _ => vm.kind(v) is .Some(.Plain)
         }
         if ok { return true }
     }
     false
+}
+
+/// An object with only paths and `false` in it.
+fn Vm.is_names(vm: Vm, v: Value) -> bool {
+    let .Obj(id) = v else { return false }
+    if !(vm.kind(v) is .Some(.Plain)) { return false }
+    for x in vm.objs[id.to_u64()].items {
+        let ok = match x { .Str(_) | .Undefined => true, .Bool(b) => !b, _ => false }
+        if !ok { return false }
+    }
+    true
 }
 
 fn Vm.all_plain(vm: Vm, v: Value, text_only: bool) -> bool {
@@ -150,6 +189,8 @@ fn spoken(want: str) -> str {
             "number" => "a whole number"
             "list" => "a list of text"
             "map" => "an object with simple values"
+            "names" => "an object with a path, or `false`, for each name"
+            "schema" => "an object with the fields of each collection"
             _ => "an object"
         })
     }
@@ -233,10 +274,26 @@ fn Vm.config_of(mut vm: Vm, v: Value) -> Config fails { Fault } {
         if c.out == keep || (keep != "" && c.out.starts_with("$keep/")) { fail fault("`outDir` cannot be `$out`", 0) }
     }
     c.redirects = vm.text_pairs(vm.prop(v, "redirects"))
-    c.alias = vm.text_pairs(vm.prop(v, "alias"))
-    for a in c.alias {
-        if clean_path(a.1) is .None { fail fault("the alias `${a.0}` points outside the project", 0) }
+    let short = vm.prop(v, "alias")
+    if short is .Bool(b) { c.folder_alias = b }
+    let own: Vec<(str, str)> = []
+    for i in 0..(if short is .Obj(id) { vm.objs[id.to_u64()].keys.len() } else { 0 }) {
+        let .Obj(id) = short else { break }
+        let name = vm.a.text(vm.objs[id.to_u64()].keys[i]).to_owned()
+        let item = vm.objs[id.to_u64()].items[i]
+        // `@ui/` and `@ui/*`, as other tools write it, are the same name.
+        let plain = std.text.strip_suffix(std.text.strip_suffix(name, "*") ?? name.clone(), "/") ?? name.clone()
+        if plain == "" || plain.starts_with(".") || plain.starts_with("/") { fail fault("`$name` cannot be an alias: it would hide ordinary paths", 0) }
+        if item is .Undefined { continue }
+        let path = ""
+        if item is .Str(_) {
+            let text = vm.text_of(item)
+            path = clean_path(std.text.strip_suffix(text, "*") ?? text.clone()) ?? fail fault("the alias `$name` points outside the project", 0)
+            if path == "" { fail fault("the alias `$name` needs a folder or a file, such as `src/$plain`", 0) }
+        }
+        own.push((plain, path))
     }
+    c.alias = move own
     let env = vm.prop(v, "env")
     if env is .Obj(id) {
         for i in 0..vm.objs[id.to_u64()].keys.len() {
@@ -293,6 +350,13 @@ fn Vm.config_of(mut vm: Vm, v: Value) -> Config fails { Fault } {
         if vm.prop(minify, "js") is .Bool(b) { c.minify_js = b }
         if vm.prop(minify, "css") is .Bool(b) { c.minify_css = b }
         if vm.prop(minify, "html") is .Bool(b) { c.minify_html = b }
+    }
+    let kinds = vm.prop(v, "collections")
+    if kinds is .Obj(id) {
+        for i in 0..vm.objs[id.to_u64()].keys.len() {
+            let name = vm.a.text(vm.objs[id.to_u64()].keys[i]).to_owned()
+            c.collections.push((name.clone(), vm.fields_of(vm.objs[id.to_u64()].items[i], "collections.$name")?))
+        }
     }
     let target = vm.within(v, "build", "target")
     if target is .Str(_) { c.target = [vm.text_of(target)] } else if !is_nullish(target) { c.target = vm.texts(target) }

@@ -1,5 +1,5 @@
 ---
-import { shells } from "../lib/elements";
+import { shells } from "@lib/elements";
 
 const { element } = Astro.props;
 const counts = shells(element);

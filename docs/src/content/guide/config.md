@@ -29,7 +29,8 @@ A setting with a wrong name or a wrong kind of value stops the build, and the me
 | `redirects` | Old addresses and where they lead: `{ "/old": "/new/" }` | |
 | `sitemap` | `false` for none, or `{ exclude: ["/drafts/*"] }` | On when there is a `site` |
 | `robots` | `false` for none, or `{ disallow: ["/drafts/"] }` | On when there is a `site` |
-| `alias` | Short names for folders: `{ "@ui": "src/components/ui" }` | `@/` and `~/` are `src/` |
+| `alias` | [Short names for imports](#short-names-for-imports): `{ "@ui": "src/components/ui" }` | `@/` and one for every folder in `src/` |
+| `collections` | [What the entries of each collection hold](../content/) | Nothing is checked |
 | `env` | Values for `import.meta.env`: `{ API: "https://api.example.com" }` | |
 | `server.port` | The port of the preview | `4321` |
 | `build.assets` | The folder for files named by their content | `_assets` |
@@ -42,6 +43,34 @@ A setting with a wrong name or a wrong kind of value stops the build, and the me
 | `markdown.highlight` | Colours in code blocks | `true` |
 
 Links in your pages are written as you wrote them, so add `import.meta.env.BASE_URL` in front when you use a `base`. Search engines read `robots.txt` only at the top of an address, so a site with a `base` does not get one. A `robots.txt` or `sitemap.xml` of your own in `public/` is left alone.
+
+## Short names for imports
+
+Every folder in `src/` has a short name, so an import reads the same wherever it stands:
+
+```astro
+---
+import Base from "@layouts/Base.ao";          // src/layouts/Base.ao
+import Card from "@components/Card.ao";        // src/components/Card.ao
+import { link } from "@lib/links";             // src/lib/links.ts
+import Base from "@/layouts/Base.ao";          // `@/` and `~/` are src/ itself
+---
+```
+
+Add names of your own, for folders or for single files, and take away those you do not want:
+
+```ts
+export default defineConfig({
+  alias: {
+    "@ui": "src/components/ui",
+    "@icons": "src/components/ui/icons",
+    "#site": "src/lib/site.ts",
+    "@pages": false,
+  },
+});
+```
+
+The longest name that fits wins. `alias: false` turns the names of folders off, and only `@/` and `~/` stay. The names work in components, in scripts for the browser, in `client:module` and in your editor. In scripts for the browser, a folder such as `src/acme` hides packages from npm that begin with `@acme/`; `"@acme": false` brings them back.
 
 ## What happens to your files
 
@@ -56,7 +85,7 @@ Importing a file that is not code gives you its address:
 ```astro
 ---
 import { Image } from "astro:assets";
-import photo from "../images/photo.jpg";
+import photo from "@images/photo.jpg";
 ---
 <Image src={photo} alt="The river at dusk" width={1200} height={800} />
 ```

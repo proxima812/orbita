@@ -1,11 +1,15 @@
 /// The site `orbita new` writes.
 namespace orbita
 
-const STARTER: [(str, str); 7] = [
+const STARTER: [(str, str); 9] = [
     ("orbita.config.ts", "import { defineConfig } from \"orbita/config\";\n\n// Every setting is optional. Put your own address here before you publish.\nexport default defineConfig({\n  site: \"https://example.com\",\n  lang: \"en\",\n});\n"),
     (".gitignore", "dist/\n.orbita/\nnode_modules/\n"),
     (".vscode/settings.json", "{\n  \"files.associations\": { \"*.ao\": \"astro\" }\n}\n"),
+    (".vscode/extensions.json", "{\n  \"recommendations\": [\"astro-build.astro-vscode\"]\n}\n"),
+    ("tsconfig.json", "{\n  \"extends\": \"./.orbita/tsconfig.json\"\n}\n"),
     ("src/layouts/Base.ao", r###"---
+interface Props { title: string }
+
 // The title, the description and the rest of the head are filled in when the site is built.
 Astro.seo({ title: Astro.props.title });
 ---
@@ -25,9 +29,9 @@ Astro.seo({ title: Astro.props.title });
 "###),
     ("src/pages/index.ao", r###"---
 import { getCollection } from "astro:content";
-import Base from "../layouts/Base.ao";
+import Base from "@layouts/Base.ao";
 
-const notes = (await getCollection("notes")).sort((a, b) => b.data.date - a.data.date);
+const notes = (await getCollection("notes")).sort((a, b) => b.data.date.getTime() - a.data.date.getTime());
 ---
 <Base title="My site">
   <h1>My site</h1>
@@ -53,7 +57,7 @@ const notes = (await getCollection("notes")).sort((a, b) => b.data.date - a.data
 "###),
     ("src/pages/notes/!id.ao", r###"---
 import { getCollection, render } from "astro:content";
-import Base from "../../layouts/Base.ao";
+import Base from "@layouts/Base.ao";
 
 export async function getStaticPaths() {
   const notes = await getCollection("notes");

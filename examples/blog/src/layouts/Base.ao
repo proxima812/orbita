@@ -1,5 +1,5 @@
 ---
-import { link, title as site } from "../lib/site";
+import { link, title as site } from "@lib/site";
 
 interface Props { title?: string; description?: string; frontmatter?: { title: string } }
 const { frontmatter } = Astro.props;

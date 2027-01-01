@@ -13,7 +13,7 @@ Orbita — генератор статических сайтов, написа�
 ```astro
 ---
 import { getCollection } from "astro:content";
-import Base from "../layouts/Base.ao";
+import Base from "@layouts/Base.ao";
 
 const posts = await getCollection("blog", ({ data }) => !data.draft);
 ---
@@ -46,6 +46,7 @@ blood build orbita.main --release -o orbita    # в Windows: orbita.exe
 ./orbita new my-site
 ./orbita dev my-site                 # http://localhost:4321
 ./orbita build my-site               # результат в my-site/dist
+./orbita check my-site               # поиск ошибок, для типов нужен TypeScript
 ```
 
 Документация в папке [`docs/`](docs/src/content/guide) сама собрана на Orbita. Чтобы читать её в браузере, запустите `./orbita dev docs`.
@@ -65,6 +66,9 @@ blood build orbita.main --release -o orbita    # в Windows: orbita.exe
 - **Коллекции** из Markdown, YAML и JSON с подсветкой кода
 - **Острова**: модуль загружается сразу, когда браузер свободен, когда элемент стал виден или по медиазапросу
 - **Скрипты на TypeScript**, собранные вместе с файлами проекта и пакетами из npm с помощью [Rolldown](https://rolldown.rs)
+- **Типы везде**: подсказки в редакторе для параметров компонентов, настроек и полей коллекций, а `orbita check` проверяет весь сайт
+- **Проверка содержимого**: опишите поля коллекции, по строке на каждое, и ошибка остановит сборку
+- **Короткие импорты**: `@layouts/Base.ao` из любого места, а при желании и свои имена
 - **Лёгкие файлы**: скрипты, стили и страницы сжимаются, а новый CSS переписывается для браузеров постарше
 - **Просмотр**, который сам обновляет браузер и показывает ошибку вместе с файлом, строкой и куском кода
 - **Поисковики и ИИ-помощники**: заголовки, описания, теги для соцсетей, структурированные данные, карта сайта, `robots.txt` и `llms.txt` без настройки
@@ -86,6 +90,7 @@ blood build orbita.main --release -o orbita    # в Windows: orbita.exe
 | `engine/content.blood`, `markdown.blood` | Коллекции, метаданные, Markdown и подсветка кода |
 | `engine/seo.blood` | Что страницы сообщают поисковикам, соцсетям и ИИ-помощникам |
 | `engine/load.blood`, `settings.blood` | Находит и связывает импорты, читает и проверяет настройки |
+| `engine/schema.blood`, `types.blood`, `typings.blood` | Описание коллекций, типы для редакторов, `orbita check` |
 | `engine/pack.blood` | Собирает скрипты для сборщика и передаёт ему сайт |
 | `engine/site.blood`, `dev.blood`, `main.blood` | Маршруты, сборка, сервер просмотра, командная строка |
 
@@ -101,6 +106,9 @@ blood lint
 
 cd packer && cargo build --release   # сборщик; положите orbita-pack рядом с orbita
 node tests/bundling.mjs ./orbita     # обе программы вместе на настоящем сайте
+
+npm install --no-save typescript
+node tests/types.mjs ./orbita        # типы, с настоящим TypeScript
 ```
 
 Тесты в `tests/` собирают в памяти маленькие сайты целиком и сравнивают результат. Ещё 834 выражения сверяются с ответами Node.js: добавьте своё в `tests/conformance/cases.mjs` и запустите `node tests/conformance/generate.mjs`.

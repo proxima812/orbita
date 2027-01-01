@@ -1,8 +1,9 @@
-import { about, allRides, link, title } from "../lib/site";
+import type { APIContext } from "orbita";
+import { about, allRides, link, title } from "@lib/site";
 
-const escape = (text: string) => text.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" })[c]);
+const escape = (text: string) => text.replace(/[<>&]/g, (c) => (c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&amp;"));
 
-export async function GET({ site }) {
+export async function GET({ site }: APIContext) {
   const items = (await allRides()).map(({ id, data }) => {
     const url = new URL(link(`/rides/${id}/`), site).href;
     return `<item><title>${escape(data.title)}</title><link>${url}</link><guid>${url}</guid><pubDate>${data.date.toUTCString()}</pubDate><description>${escape(data.summary)}</description></item>`;

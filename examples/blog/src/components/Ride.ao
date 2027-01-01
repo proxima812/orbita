@@ -1,5 +1,5 @@
 ---
-import { climb, count, link, longDate } from "../lib/site";
+import { climb, count, link, longDate } from "@lib/site";
 import Profile from "./Profile.ao";
 
 const { ride } = Astro.props;

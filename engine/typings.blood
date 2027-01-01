@@ -1,0 +1,345 @@
+/// What the engine provides to components and settings, as TypeScript declarations.
+namespace orbita
+
+const ORBITA_TYPES: str = r###"// What Orbita provides. Made by Orbita, the same for every site.
+
+declare module "orbita" {
+  /** `Astro`, also known as `Orbita`, inside a component. */
+  export interface AstroGlobal<Props = Record<string, any>, Params = Record<string, string | undefined>> {
+    /** What the component was given. Declare `interface Props` to have it checked. */
+    readonly props: Props;
+    /** The parts of the address that the file name leaves open, such as `!id.ao`. */
+    readonly params: Params;
+    /** The address of the page. */
+    readonly url: URL;
+    /** `site` of the settings. */
+    readonly site: Site;
+    /** The name and version of the engine, for `<meta name="generator">`. */
+    readonly generator: string;
+    readonly slots: {
+      has(name: string): boolean;
+      /** The content of a slot as HTML. Arguments go to a function inside the slot. */
+      render(name: string, args?: unknown[]): Promise<string>;
+    };
+    /** The component itself, for components that contain themselves. */
+    readonly self: (props: any) => any;
+    /** Sends the visitor to another address: `return Astro.redirect("/new/")`. */
+    redirect(path: string): any;
+    /** What the page tells search engines and link previews. The page wins over its layout. */
+    seo(about: Seo): void;
+  }
+
+  export interface Seo {
+    title?: string;
+    description?: string;
+    /** A picture for link previews: a path in `public/`, a full address or an imported image. */
+    image?: string | ImageFile;
+    /** `article` for anything with a date, otherwise `website`. */
+    type?: "article" | "website" | (string & {});
+    author?: string;
+    published?: Date | string;
+    modified?: Date | string;
+    /** Asks search engines to leave the page out. */
+    noindex?: boolean;
+    /** Questions on the page with their answers. */
+    faq?: [question: string, answer: string][];
+    /** The address of the original, when this page is a copy. */
+    canonical?: string;
+  }
+
+  export interface ImageFile {
+    src: string;
+    format: string;
+  }
+
+  export interface Page<T = any> {
+    data: T[];
+    start: number;
+    end: number;
+    size: number;
+    total: number;
+    currentPage: number;
+    lastPage: number;
+    url: { current: string; prev: string | undefined; next: string | undefined };
+  }
+
+  /** What `getStaticPaths` receives. */
+  export interface PathsOptions {
+    /** One address for every page of a list. */
+    paginate<T, P extends object = {}, Q extends object = {}>(
+      items: readonly T[],
+      options?: { pageSize?: number; params?: P; props?: Q },
+    ): { params: P & { page: string | undefined }; props: Q & { page: Page<T> } }[];
+  }
+
+  export interface StaticPath {
+    params: Record<string, string | number | undefined>;
+    props?: Record<string, any>;
+  }
+  export type GetStaticPaths = (options: PathsOptions) => StaticPath[] | Promise<StaticPath[]>;
+
+  /** The props that `getStaticPaths` gives to its page. */
+  export type PropsOf<F extends (...args: any[]) => any> =
+    Awaited<ReturnType<F>> extends readonly (infer R)[] ? (R extends { props: infer P } ? P : {}) : {};
+
+  /** What a file such as `feed.xml.ts` exports as `GET`. */
+  export interface APIContext {
+    params: Record<string, string | undefined>;
+    props: Record<string, any>;
+    url: URL;
+    site: Site;
+  }
+  export type APIRoute = (context: APIContext) => Response | Promise<Response>;
+
+  /** A kind of field in a collection. */
+  export type FieldKind = "string" | "number" | "boolean" | "date" | "any";
+  /** A field: a kind, a list of it, the texts that are allowed, an object, or a list of objects. */
+  export type Field = FieldKind | `${FieldKind}[]` | readonly string[] | Fields | readonly [Fields];
+  /** Fields by name. A name that ends in `?` may be missing. */
+  export interface Fields {
+    [name: string]: Field;
+  }
+
+  export interface OrbitaConfig {
+    /** The address of the finished site, such as `https://example.com`. */
+    site?: string;
+    /** The folder the site is published under, such as `/docs`. */
+    base?: string;
+    /** Where the finished site is written. @default "dist" */
+    outDir?: string;
+    /** The language of the pages, for `<html lang>`. */
+    lang?: string;
+    /** Names and defaults for search engines and link previews, or `false` to add nothing. */
+    seo?: boolean | {
+      /** The name of the site. */
+      name?: string;
+      /** How titles are written, with `%s` for the title of the page: `%s | My site`. */
+      titleTemplate?: string;
+      description?: string;
+      /** The picture for link previews of pages without their own. */
+      image?: string;
+      author?: string;
+      /** The account of the site, such as `@example`. */
+      twitter?: string;
+      /** Writes `llms.txt`, a list of the pages for assistants. @default true */
+      llms?: boolean;
+      organization?: { name: string; logo?: string; sameAs?: string[] };
+    };
+    /** What the entries of each collection hold. Every build checks them. */
+    collections?: Record<string, Fields>;
+    /** Old addresses and where they lead. */
+    redirects?: Record<string, string>;
+    /**
+     * Short names for imports. Every folder in `src/` has one already: `@layouts`, `@components`.
+     * Add your own, `{ "@ui": "src/components/ui" }`, take one away with `{ "@pages": false }`,
+     * or switch the names of folders off with `false`.
+     */
+    alias?: boolean | Record<string, string | false>;
+    /** Values for `import.meta.env`. They are public. */
+    env?: Record<string, string | number | boolean>;
+    sitemap?: boolean | { exclude?: string[] };
+    robots?: boolean | { disallow?: string[] };
+    server?: { /** @default 4321 */ port?: number };
+    build?: {
+      /** The folder for files named by their content. @default "_assets" */
+      assets?: string;
+      /** Styles up to this many bytes are written into the page. @default 4096 */
+      inlineCss?: number;
+      /** Scripts up to this many bytes are written into the page. @default 4096 */
+      inlineScripts?: number;
+      /** Makes scripts, styles and pages smaller. @default true */
+      minify?: boolean | { js?: boolean; css?: boolean; html?: boolean };
+      /** The oldest browsers that matter: `["chrome111", "safari16.4"]`. */
+      target?: string | string[];
+      /** Writes source maps next to scripts. @default false */
+      sourcemap?: boolean;
+      /** Also writes `.gz` and `.br` files. @default false */
+      compress?: boolean;
+    };
+    markdown?: { /** Colours in code blocks. @default true */ highlight?: boolean };
+  }
+}
+
+declare module "astro" {
+  import type * as orbita from "orbita";
+  export * from "orbita";
+  /** As the language server for `.astro` files asks for it: with the component itself in the middle. */
+  export interface AstroGlobal<Props = Record<string, any>, Self = unknown, Params = Record<string, string | undefined>>
+    extends orbita.AstroGlobal<Props, Params> {}
+}
+
+declare module "orbita/config" {
+  import type { OrbitaConfig } from "orbita";
+  export type { OrbitaConfig };
+  type Settings = OrbitaConfig | ((about: { dev: boolean }) => OrbitaConfig);
+  export function defineConfig<const T extends Settings>(settings: T): T;
+}
+declare module "astro/config" {
+  export * from "orbita/config";
+}
+
+declare module "orbita:content" {
+  /** The collections of this site and what their entries hold. */
+  export interface Collections {}
+  export type CollectionKey = keyof Collections;
+  export interface CollectionEntry<C extends CollectionKey> {
+    id: string;
+    slug: string;
+    collection: C;
+    /** The Markdown source, or empty for data files. */
+    body: string;
+    data: Collections[C];
+  }
+  export interface Heading {
+    depth: number;
+    slug: string;
+    text: string;
+  }
+  export function getCollection<C extends CollectionKey>(
+    collection: C,
+    filter?: (entry: CollectionEntry<C>) => unknown,
+  ): Promise<CollectionEntry<C>[]>;
+  export function getEntry<C extends CollectionKey>(collection: C, id: string): Promise<CollectionEntry<C> | undefined>;
+  export function getEntry<C extends CollectionKey>(entry: { collection: C; id: string }): Promise<CollectionEntry<C> | undefined>;
+  export function render(entry: CollectionEntry<CollectionKey>): Promise<{ Content: (props: {}) => any; headings: Heading[] }>;
+}
+declare module "astro:content" {
+  export * from "orbita:content";
+}
+
+declare module "orbita:assets" {
+  import type { ImageFile } from "orbita";
+  export function Image(props: {
+    src: string | ImageFile;
+    /** What the picture shows, or `""` when it is only decoration. */
+    alt: string;
+    width?: number | string;
+    height?: number | string;
+    loading?: "lazy" | "eager";
+    [attribute: string]: any;
+  }): any;
+}
+declare module "astro:assets" {
+  export * from "orbita:assets";
+}
+
+declare module "orbita:components" {
+  export function Code(props: { code: string; lang?: string; [attribute: string]: any }): any;
+}
+declare module "astro:components" {
+  export * from "orbita:components";
+}
+
+declare module "*.md" {
+  export const Content: (props: {}) => any;
+  export const frontmatter: Record<string, any>;
+  export const headings: import("orbita:content").Heading[];
+  export default Content;
+}
+declare module "*.css" {}
+declare module "*.yaml" {
+  const data: any;
+  export default data;
+}
+declare module "*.yml" {
+  const data: any;
+  export default data;
+}
+declare module "*?raw" {
+  const text: string;
+  export default text;
+}
+declare module "*?url" {
+  const address: string;
+  export default address;
+}
+IMAGES
+/** Groups elements without adding one of its own. */
+declare const Fragment: (props: { [name: string]: any }) => any;
+
+interface ImportMetaEnv {
+  /** `base` of the settings. */
+  readonly BASE_URL: string;
+  readonly MODE: "development" | "production";
+  readonly DEV: boolean;
+  readonly PROD: boolean;
+}
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}
+
+declare namespace JSX {
+  type Element = any;
+  type ElementType = any;
+  type ClassList = string | number | boolean | null | undefined | ClassList[] | Set<string> | { [name: string]: unknown };
+
+  /** What any component accepts besides its props. */
+  interface IntrinsicAttributes {
+    slot?: string;
+    is?: string;
+  }
+
+  interface Directives {
+    /** Text, lists and objects of class names; what is false is left out. */
+    "class:list"?: ClassList;
+    /** HTML for the inside of the element, written as it is. */
+    "set:html"?: unknown;
+    /** Text for the inside of the element. */
+    "set:text"?: unknown;
+    /** Leaves braces inside the element alone. */
+    "is:raw"?: boolean;
+    /** Leaves a script or style exactly where it is. */
+    "is:inline"?: boolean;
+    /** Styles for the whole site rather than this component. */
+    "is:global"?: boolean;
+    /** Values of the component for a script or style. */
+    "define:vars"?: Record<string, unknown>;
+    /** Starts the module at once. */
+    "client:load"?: boolean;
+    /** Starts the module when the browser has nothing else to do. */
+    "client:idle"?: boolean;
+    /** Starts the module when the element scrolls into view. */
+    "client:visible"?: boolean;
+    /** Starts the module when the media query matches. */
+    "client:media"?: string;
+    /** The script whose default export receives the element and `client:props`. */
+    "client:module"?: string;
+    /** Plain data for the module. */
+    "client:props"?: unknown;
+  }
+
+  type Text = string | number | boolean | null | undefined;
+
+  interface Attributes extends Directives {
+    id?: Text;
+    class?: Text;
+    style?: Text | Record<string, Text>;
+    title?: Text;
+    lang?: Text;
+    role?: Text;
+    href?: Text | URL;
+    src?: Text | URL;
+    srcset?: Text;
+    alt?: Text;
+    width?: Text;
+    height?: Text;
+    name?: Text;
+    value?: Text;
+    type?: Text;
+    content?: Text;
+    rel?: Text;
+    target?: Text;
+    datetime?: Text;
+    for?: Text;
+    placeholder?: Text;
+    [attribute: string]: any;
+  }
+
+  interface IntrinsicElements {
+    [tag: string]: Attributes;
+  }
+}
+"###
+
+/// The kinds of files whose import is an object with their address.
+const IMAGE_KINDS: [str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "ico", "woff2"]

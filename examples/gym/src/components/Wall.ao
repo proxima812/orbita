@@ -1,6 +1,7 @@
 ---
-import { holds, idOf } from "../lib/wall";
+import { holds, idOf, type Route } from "@lib/wall";
 
+interface Props { routes: Route[] }
 const { routes } = Astro.props;
 const [width, height] = [860, 720];
 ---

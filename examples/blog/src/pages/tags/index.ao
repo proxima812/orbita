@@ -1,6 +1,6 @@
 ---
-import Base from "../../layouts/Base.ao";
-import { allRides, count, link, slug, tagCounts } from "../../lib/site";
+import Base from "@layouts/Base.ao";
+import { allRides, count, link, slug, tagCounts } from "@lib/site";
 
 const rides = await allRides();
 const years = Object.entries(Object.groupBy(rides, (r) => r.data.date.getUTCFullYear())).reverse();
@@ -14,7 +14,7 @@ const years = Object.entries(Object.groupBy(rides, (r) => r.data.date.getUTCFull
   {years.map(([year, list]) => (
     <section>
       <h3>{year}</h3>
-      <ul>{list.map((r) => <li><a href={link(`/rides/${r.id}/`)}>{r.data.title}</a>, {r.data.distance} км</li>)}</ul>
+      <ul>{list?.map((r) => <li><a href={link(`/rides/${r.id}/`)}>{r.data.title}</a>, {r.data.distance} км</li>)}</ul>
     </section>
   ))}
 </Base>

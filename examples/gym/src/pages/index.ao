@@ -1,18 +1,18 @@
 ---
-import Page from "../layouts/Page.ao";
-import Wall from "../components/Wall.ao";
-import routes from "../data/routes.yaml";
-import hours from "../data/hours.yaml";
-import prices from "../data/prices.json";
-import { idOf } from "../lib/wall";
+import Page from "@layouts/Page.ao";
+import Wall from "@components/Wall.ao";
+import routes from "@data/routes.yaml";
+import hours from "@data/hours.yaml";
+import prices from "@data/prices.json";
+import { idOf } from "@lib/wall";
 
 const euro = new Intl.NumberFormat("en-US", { style: "currency", currency: "EUR" });
-const money = (n) => (n === 0 ? "Free" : euro.format(n).replace(".00", ""));
-const day = (date) => date.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
-const hour = (h) => `${h}:00`;
-const single = prices.find((p) => p.name === "One visit").price;
+const money = (n: number) => (n === 0 ? "Free" : euro.format(n).replace(".00", ""));
+const day = (date: Date) => date.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+const hour = (h: number) => `${h}:00`;
+const single = prices.find((p) => p.name === "One visit")!.price;
 const hardest = Math.max(...routes.map((r) => r.grade));
-const newest = routes.map((r) => r.set).sort((a, b) => b - a)[0];
+const newest = routes.map((r) => r.set).sort((a, b) => b.getTime() - a.getTime())[0];
 const questions = [
   ["I have never climbed. Can I just turn up?", "Yes. Someone at the desk shows you how to fall, which takes ten minutes, and then the wall is yours."],
   ["Do I need a partner?", "No. There are no ropes, so nobody has to hold one."],
@@ -21,7 +21,7 @@ const questions = [
 ];
 ---
 <Page title="Overhang, a bouldering gym" description="Four-metre walls, thick mats and new routes every Tuesday.">
-  <div class="wall" client:load client:module="../islands/wall.ts">
+  <div class="wall" client:load client:module="@islands/wall.ts">
     <header>
       <a href="#top" class="name">Overhang</a>
       <nav aria-label="Main"><a href="#routes">Routes</a><a href="#hours">Hours</a><a href="#prices">Prices</a></nav>
@@ -55,7 +55,7 @@ const questions = [
     </table>
   </section>
 
-  <section id="hours" client:idle client:module="../islands/today.ts" client:props={{ hours: hours.map(({ open, close }) => ({ open, close })) }}>
+  <section id="hours" client:idle client:module="@islands/today.ts" client:props={{ hours: hours.map(({ open, close }) => ({ open, close })) }}>
     <h2>Hours</h2>
     <p><output>Open every day of the week.</output></p>
     <table>
@@ -65,7 +65,7 @@ const questions = [
           <tr>
             <th scope="row">{h.day}</th>
             <td>{hour(h.open)} to {hour(h.close)}</td>
-            <td>{h.class && `${h.class}, ${hour(h.at)}`}</td>
+            <td>{h.class && h.at && `${h.class}, ${hour(h.at)}`}</td>
           </tr>
         ))}
       </tbody>

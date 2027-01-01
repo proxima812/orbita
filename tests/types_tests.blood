@@ -1,0 +1,111 @@
+/// Short names for imports, collections with a schema, and the types written for editors.
+namespace orbita
+
+fn with_alias(alias: str, spec: str) -> str {
+    built([
+        ("orbita.config.ts", "export default { alias: $alias }"),
+        ("src/components/ui/Icon.ao", "icon"),
+        ("src/components/ui/icons/Star.ao", "star"),
+        ("src/lib/site.ts", "export default 'site'"),
+        ("src/pages/index.ao", "---\nimport X from '$spec';\n---\n{typeof X === 'string' ? X : <X />}"),
+    ], "index.html")
+}
+
+test "every folder in src has a short name, and the settings change them" {
+    let own = "{ '@ui': 'src/components/ui', '@ui/icons': './src/components/ui/icons/', '#site': 'src/lib/site.ts', '$$lib/*': 'src/lib/*', '@lib': false }"
+    let cases: Vec<(str, str, str)> = [
+        ("true", "@components/ui/Icon.ao", "icon"),
+        ("{}", "@lib/site", "site"),
+        ("false", "@/lib/site", "site"),
+        ("{}", "~/lib/site", "site"),
+        (own.clone(), "@ui/Icon.ao", "icon"),
+        (own.clone(), "@ui/icons/Star.ao", "star"),
+        (own.clone(), "#site", "site"),
+        (own.clone(), "$$lib/site", "site"),
+        (own.clone(), "@components/ui/Icon.ao", "icon"),
+    ]
+    for c in cases { assert with_alias(c.0, c.1) == "<!DOCTYPE html>\n${c.2}\n" }
+    assert with_alias("false", "@lib/site").contains("cannot import `@lib/site`")
+    assert with_alias(own.clone(), "@lib/site").contains("cannot import `@lib/site`")
+    assert with_alias("{}", "@layuts/Base.ao").contains("packages from npm are not supported here")
+    assert with_alias("{}", "@componets/ui/Icon.ao").contains("there is no such short name; did you mean `@components`?")
+    assert with_alias("{ './x': 'src' }", "@/lib/site").contains("`./x` cannot be an alias")
+    assert with_alias("{ x: '/' }", "@/lib/site").contains("needs a folder or a file")
+    assert with_alias("{ x: true }", "@/lib/site").contains("`alias` must be true or false, or an object with a path, or `false`, for each name")
+}
+
+fn with_schema(schema: str, entry: str) -> str {
+    built([
+        ("orbita.config.ts", "export default { collections: { c: $schema } }"),
+        ("src/content/c/a.md", "---\n$entry\n---\nx"),
+        ("src/pages/index.ao", "---\nimport { getCollection } from 'astro:content';\nconst [a] = await getCollection('c');\n---\n{JSON.stringify(a.data)}"),
+    ], "index.html")
+}
+
+test "collections are checked against their schema" {
+    let all = "{ t: 'string', n: 'number', b: 'boolean', d: 'date', l: 'string[]', c: ['x', 'y'], g: { a: 'number', 'z?': 'any' }, 'm?': [{ u: 'string' }] }"
+    let good = "t: T\nn: 1\nb: true\nd: 2026-01-02\nl: [q]\nc: x\ng: { a: 1 }\nm:\n  - u: v"
+    let whole = with_schema(all, good)
+    assert whole.contains("T") && !whole.starts_with("!")
+    let cases: Vec<(str, str, str)> = [
+        ("{ t: 'string' }", "n: 1", "src/content/c/a.md needs `t`, text"),
+        ("{ t: 'string' }", "t: 5", "`t` in src/content/c/a.md must be text, not 5; put it in quotes"),
+        ("{ title: 'string' }", "title: a\ntitel: b", "has `titel`, which is not in the schema of its collection; did you mean `title`?\n  src/content/c/a.md:3:1"),
+        ("{ c: ['x', 'y'] }", "c: z", "`c` in src/content/c/a.md must be one of x, y, not `z`\n  src/content/c/a.md:2:1"),
+        ("{ l: 'number[]' }", "l: [1, a]", "`l[2]` in src/content/c/a.md must be a number, not `a`"),
+        ("{ g: { a: 'number' } }", "g: { a: q }", "`g.a` in src/content/c/a.md must be a number, not `q`"),
+        ("{ g: { a: 'number' } }", "g: {}", "needs `g.a`, a number"),
+        ("{ t: 'text' }", "t: a", "`collections.c.t` cannot be `text`"),
+        ("{ t: [] }", "t: a", "`collections.c.t` must be a list of the texts that are allowed"),
+        ("'string'", "t: a", "`collections.c` must be an object with the fields of the collection"),
+    ]
+    for c in cases {
+        let got = with_schema(c.0, c.1)
+        assert got.contains(c.2)
+    }
+}
+
+test "dates in data files become dates when the schema says so" {
+    let files: Vec<(str, str)> = [
+        ("orbita.config.ts", "export default { collections: { c: { d: 'date' } } }"),
+        ("src/content/c/a.json", "{ \"d\": \"2026-01-02\" }"),
+        ("src/pages/index.ao", "---\nimport { getEntry } from 'astro:content';\nconst a = await getEntry('c', 'a');\n---\n{a.data.d.getFullYear() + 1}"),
+    ]
+    assert built(files, "index.html") == "<!DOCTYPE html>\n2027\n"
+}
+
+/// What a component looks like to TypeScript, without the line that declares `Astro`.
+fn as_tsx(path: str, text: str) -> str {
+    let all = typed_component(path, text) catch { Fault { msg, .. } => return "! $msg" }
+    let out = all[0].text
+    out[(find_text(out, "\n", 0) ?? 0) + 1..out.len()].clone()
+}
+
+test "components become TypeScript that means the same" {
+    let cases: Vec<(str, str)> = [
+        ("<br><img src=a.png>", "<br/><img src=\"a.png\"/>"),
+        ("<X {a} b=`c` />", "<X a={a} b={`c`} />"),
+        ("<!-- a -- b --><!DOCTYPE html><p>1 > 0 }</p>", "<p>1 &gt; 0 &#125;</p>"),
+        ("<p @click=\"x\" class:list={[1]}>a</p>", "<p data--click=\"x\" class:list={[1]}>a</p>"),
+        ("<style>p { top: 0 }</style>", "<style></style>"),
+        ("{a < b && <i>x</i>}", "{a < b && <i>x</i>}"),
+        ("{/* note */}", "{/* note */}"),
+    ]
+    for c in cases {
+        let got = as_tsx("src/A.ao", "---\n---\n${c.0}")
+        assert got.contains(c.1)
+    }
+    let page = typed_component("src/pages/blog/!id.ao", "---\nexport function getStaticPaths({ paginate }) { return [] }\n---\n<script>go()</script>") catch { Fault { .. } => [] }
+    assert page.len() == 2 && page[1].text.contains("go()") && page[1].path == ".orbita/types/src/pages/blog/!id.ao.script0.ts"
+    assert page[0].text.contains("PropsOf<typeof getStaticPaths>, { id: string }>")
+    assert page[0].text.contains("({ paginate }: import(\"orbita\").PathsOptions)")
+}
+
+test "places in the TypeScript lead back to the component" {
+    let text = "---\nconst a = 1;\n---\n<img {a}>\n<b>bold</b>"
+    let all = typed_component("src/A.ao", text) catch { Fault { .. } => [] }
+    for word in ["const a", "bold", "b>bold"] {
+        let there = find_text(all[0].text, word, if word == "const a" { find_text(all[0].text, "\n", 0) ?? 0 } else { 0 }) ?? 0
+        assert all[0].origin(there) == (find_text(text, word, 0) ?? 999)
+    }
+}

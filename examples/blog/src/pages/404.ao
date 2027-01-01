@@ -1,6 +1,6 @@
 ---
-import Base from "../layouts/Base.ao";
-import { link } from "../lib/site";
+import Base from "@layouts/Base.ao";
+import { link } from "@lib/site";
 ---
 <Base title="Нет такой страницы">
   <h1>Дорога кончилась</h1>
