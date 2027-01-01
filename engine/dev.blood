@@ -15,7 +15,7 @@ pub fn site_version(root: str) -> str needs { std.sys.Fs } {
         list_files(under(root, dir), "$dir/", true, mut files)
         for f in files { stamp(root, f, mut all) }
     }
-    stamp(root, "orbita.config.json", mut all)
+    for name in CONFIG_FILES { stamp(root, name, mut all) }
     short_hash(std.bytes.of_str(all))
 }
 

@@ -1,0 +1,248 @@
+/// The settings file: `orbita.config.ts`, `.js`, `.mjs` or `.json`. Every setting is optional,
+/// and every one that is there is checked, so a typing mistake never passes in silence.
+namespace orbita
+
+const CONFIG_FILES: [str; 4] = ["orbita.config.ts", "orbita.config.js", "orbita.config.mjs", "orbita.config.json"]
+
+/// Each setting and what it may be: `text`, `bool`, `number`, `list` (of text), `map` (from
+/// names to text, numbers or switches) or `group` (settings of its own, named below it).
+const SETTINGS: [(str, str); 17] = [
+    ("site", "text"),
+    ("base", "text"),
+    ("outDir", "text"),
+    ("redirects", "map"),
+    ("alias", "map"),
+    ("env", "map"),
+    ("sitemap", "bool|group"),
+    ("sitemap.exclude", "list"),
+    ("robots", "bool|group"),
+    ("robots.disallow", "list"),
+    ("server", "group"),
+    ("server.port", "number"),
+    ("build", "group"),
+    ("build.assets", "text"),
+    ("build.inlineCss", "number"),
+    ("markdown", "group"),
+    ("markdown.highlight", "bool"),
+]
+
+/// The settings file of a project, or nothing when it does without one.
+pub fn config_file(root: str) -> Option<str> needs { std.sys.Fs } fails { Failure } {
+    let found: Vec<str> = []
+    for name in CONFIG_FILES { if (std.sys.Fs.exists(under(root, name)) catch { std.sys.IoError { .. } => false }) { found.push(name.clone()) } }
+    if found.len() > 1 { fail Failure { msg: "`${found[0]}` and `${found[1]}` are both settings of this site; remove one of them", place: .None } }
+    if found.len() == 0 { .None } else { .Some(found[0].clone()) }
+}
+
+/// Settings from the project in `root`, or the defaults when it has no settings file.
+pub fn read_config(root: str, dev: bool) -> Config needs { std.sys.Fs } fails { Failure } {
+    let .Some(file) = config_file(root)? else { return Config { root: root.clone(), dev } }
+    let vm = Vm.new(Config { root: root.clone(), dev })
+    vm.set_env()
+    let r: Result<Config, Fault> = try {
+        let v = vm.config_value(file)?
+        vm.check_settings(v, "")?
+        vm.config_of(v)?
+    }
+    match move r {
+        .Ok(c) => {
+            c.root = root.clone()
+            c.dev = dev
+            c
+        }
+        .Err(f) => {
+            let e = vm.failure(f)
+            if e.place is .None { e.msg = "$file: ${e.msg}" }
+            fail e
+        }
+    }
+}
+
+/// What the file says: an object, or what its function answers.
+fn Vm.config_value(mut vm: Vm, file: str) -> Value needs { std.sys.Fs } fails { Fault } {
+    let unit = vm.load(file, 0)?
+    let v = vm.prop(vm.units[unit.to_u64()].exports, "default")
+    if v is .Undefined { fail fault("the settings must be the default export: `export default { .. }`", 0) }
+    if vm.is_callable(v) {
+        let about = vm.plain()
+        vm.put_str(about, "dev", .Bool(vm.site.dev))
+        v = vm.call(v, [about], .Undefined)?
+    }
+    if vm.kind(v) is .Some(.Plain) { return v }
+    fail fault("the settings must be an object", 0)
+}
+
+fn Vm.check_settings(mut vm: Vm, v: Value, group: str) fails { Fault } {
+    let .Obj(id) = v else { return }
+    for i in 0..vm.objs[id.to_u64()].keys.len() {
+        let name = "$group${vm.a.text(vm.objs[id.to_u64()].keys[i])}"
+        let item = vm.objs[id.to_u64()].items[i]
+        let want = ""
+        for s in SETTINGS { if s.0 == name { want = s.1.clone() } }
+        if want == "" { fail fault("there is no setting `$name`${nearest_setting(name)}", 0) }
+        if is_nullish(item) { continue }
+        if !vm.fits(item, want) { fail fault("`$name` must be ${spoken(want)}, not ${vm.spoken_value(item)}", 0) }
+        if want.contains("group") { vm.check_settings(item, "$name.")? }
+    }
+}
+
+fn Vm.fits(vm: Vm, v: Value, want: str) -> bool {
+    for w in want.split("|") {
+        let ok = match w {
+            "text" => v is .Str(_)
+            "bool" => v is .Bool(_)
+            "number" => if v is .Num(n) { n >= 0.0 && n == n.floor() } else { false }
+            "list" => vm.is_array(v) && vm.all_plain(v, true)
+            "map" => if vm.kind(v) is .Some(.Plain) { vm.all_plain(v, false) } else { false }
+            _ => vm.kind(v) is .Some(.Plain)
+        }
+        if ok { return true }
+    }
+    false
+}
+
+fn Vm.all_plain(vm: Vm, v: Value, text_only: bool) -> bool {
+    let .Obj(id) = v else { return false }
+    for x in vm.objs[id.to_u64()].items {
+        let ok = match x { .Str(_) => true, .Num(_) | .Bool(_) | .Undefined => !text_only, _ => false }
+        if !ok { return false }
+    }
+    true
+}
+
+fn spoken(want: str) -> str {
+    let parts: Vec<str> = []
+    for w in want.split("|") {
+        parts.push(match w {
+            "text" => "text"
+            "bool" => "true or false"
+            "number" => "a whole number"
+            "list" => "a list of text"
+            "map" => "an object with simple values"
+            _ => "an object"
+        })
+    }
+    std.text.join(parts, ", or ")
+}
+
+fn Vm.spoken_value(vm: Vm, v: Value) -> str {
+    match v {
+        .Str(_) => "text"
+        .Bool(b) => if b { "true" } else { "false" }
+        .Num(n) => num_text(n)
+        _ => if vm.is_array(v) { "a list" } else if vm.is_callable(v) { "a function" } else { "an object" }
+    }
+}
+
+/// `; did you mean ..?` for a name that is nearly right.
+fn nearest_setting(name: str) -> str {
+    let best = ""
+    let least: u64 = 3
+    for s in SETTINGS {
+        let d = edits(std.text.ascii_lower_str(name), std.text.ascii_lower_str(s.0))
+        if d < least {
+            best = s.0.clone()
+            least = d
+        }
+        // The right name in the wrong place, such as `port` for `server.port`.
+        if s.0.ends_with(".$name") { return "; did you mean `${s.0}`?" }
+    }
+    if best == "" { "" } else { "; did you mean `$best`?" }
+}
+
+/// How many letters must change to turn one word into another.
+fn edits(x: str, y: str) -> u64 {
+    let row: Vec<u64> = []
+    for j in 0..=y.len() { row.push(j) }
+    for i in 0..x.len() {
+        let diagonal = row[0]
+        row[0] = i + 1
+        for j in 0..y.len() {
+            let above = row[j + 1]
+            let change = if x.byte(i) == y.byte(j) { diagonal } else { diagonal + 1 }
+            row[j + 1] = std.num.min(change, std.num.min(above, row[j]) + 1)
+            diagonal = above
+        }
+    }
+    row[y.len()]
+}
+
+/// A setting inside a group: `vm.within(v, "build", "assets")`.
+fn Vm.within(mut vm: Vm, v: Value, group: str, name: str) -> Value {
+    let g = vm.prop(v, group)
+    if g is .Obj(_) { vm.prop(g, name) } else { .Undefined }
+}
+
+fn Vm.text_pairs(mut vm: Vm, v: Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if v is .Obj(id) {
+        for i in 0..vm.objs[id.to_u64()].keys.len() {
+            out.push((vm.a.text(vm.objs[id.to_u64()].keys[i]).to_owned(), vm.text_of(vm.objs[id.to_u64()].items[i])))
+        }
+    }
+    out
+}
+
+fn Vm.texts(vm: Vm, v: Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if vm.is_array(v) { for x in vm.items(v) { out.push(vm.text_of(x)) } }
+    out
+}
+
+/// Fills in a `Config` from settings that were already checked.
+fn Vm.config_of(mut vm: Vm, v: Value) -> Config fails { Fault } {
+    let c = Config { site: vm.option(v, "site") }
+    if c.site != "" && !c.site.starts_with("http://") && !c.site.starts_with("https://") { fail fault("`site` must be a full address such as https://example.com", 0) }
+    let base = vm.option(v, "base")
+    if base != "" { c.base = "/${clean_path(base) ?? fail fault("`base` cannot be `$base`", 0)}" }
+    let out = vm.option(v, "outDir")
+    if out != "" { c.out = clean_path(out) ?? "" }
+    // The output folder is emptied on every build, so it must not be one that holds sources.
+    for keep in ["", "src", "public", ".git"] {
+        if c.out == keep || (keep != "" && c.out.starts_with("$keep/")) { fail fault("`outDir` cannot be `$out`", 0) }
+    }
+    c.redirects = vm.text_pairs(vm.prop(v, "redirects"))
+    c.alias = vm.text_pairs(vm.prop(v, "alias"))
+    for a in c.alias {
+        if clean_path(a.1) is .None { fail fault("the alias `${a.0}` points outside the project", 0) }
+    }
+    let env = vm.prop(v, "env")
+    if env is .Obj(id) {
+        for i in 0..vm.objs[id.to_u64()].keys.len() {
+            let json = vm.json_text(vm.objs[id.to_u64()].items[i], "", 0)?
+            c.env.push((vm.a.text(vm.objs[id.to_u64()].keys[i]).to_owned(), json))
+        }
+    }
+    // With an address, search engines get what they need unless the site says otherwise.
+    let map = vm.prop(v, "sitemap")
+    c.sitemap = if is_nullish(map) { c.site != "" } else { truthy(vm, map) }
+    if c.sitemap && c.site == "" { fail fault("`sitemap` needs `site`", 0) }
+    c.unlisted = vm.texts(vm.within(v, "sitemap", "exclude"))
+    let robots = vm.prop(v, "robots")
+    c.robots = if is_nullish(robots) { c.site != "" } else { truthy(vm, robots) }
+    c.disallow = vm.texts(vm.within(v, "robots", "disallow"))
+    if vm.within(v, "server", "port") is .Num(n) {
+        if n < 1.0 || n > 65535.0 { fail fault("`server.port` must be from 1 to 65535", 0) }
+        c.port = n.to_u64().to_u16()
+    }
+    let assets = vm.within(v, "build", "assets")
+    if assets is .Str(_) {
+        c.assets = clean_path(vm.text_of(assets)) ?? ""
+        if c.assets == "" { fail fault("`build.assets` must be the name of a folder", 0) }
+    }
+    if vm.within(v, "build", "inlineCss") is .Num(n) { c.inline_css = n.to_u64() }
+    if vm.within(v, "markdown", "highlight") is .Bool(b) { c.highlight = b }
+    c
+}
+
+/// Whether an address is one of `patterns`; `/drafts/*` covers everything below `/drafts/`.
+pub fn address_matches(patterns: Vec<str>, url: str) -> bool {
+    let plain = clean_path(url) ?? ""
+    for p in patterns {
+        if p.ends_with("*") {
+            let start = p[0..p.len() - 1].clone()
+            if "/$plain/".starts_with(if start.starts_with("/") { start.clone() } else { "/$start" }) { return true }
+        } else if (clean_path(p) ?? "") == plain { return true }
+    }
+    false
+}

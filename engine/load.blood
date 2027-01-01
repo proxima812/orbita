@@ -64,12 +64,24 @@ pub fn Vm.read_source(vm: Vm, path: str, pos: u32) -> str needs { std.sys.Fs } f
     }
 }
 
+/// The path behind an import that begins with one of the site's own names.
+fn Vm.aliased(vm: Vm, spec: str) -> Option<str> {
+    for a in vm.site.alias {
+        if spec == a.0 { return .Some(a.1.clone()) }
+        let rest = std.text.strip_prefix(spec, "${std.text.strip_suffix(a.0, "/") ?? a.0.clone()}/") ?? continue
+        return .Some("${a.1}/$rest")
+    }
+    .None
+}
+
 /// Finds the file an import names, relative to the file that imports it.
 fn Vm.resolve_import(vm: Vm, from: str, spec: str, pos: u32) -> str needs { std.sys.Fs } fails { Fault } {
     let raw = if spec.starts_with("./") || spec.starts_with("../") {
         "${dir_of(from)}/$spec"
     } else if spec.starts_with("/") {
         spec.clone()
+    } else if vm.aliased(spec) is .Some(p) {
+        p
     } else if spec.starts_with("@/") || spec.starts_with("~/") {
         "src/${spec[2..spec.len()]}"
     } else {
@@ -208,7 +220,7 @@ fn Vm.load_script(mut vm: Vm, id: u32, path: str, text: str) needs { std.sys.Fs 
 
 fn Vm.load_markdown(mut vm: Vm, id: u32, path: str, text: str) needs { std.sys.Fs } fails { Fault } {
     let (matter, body) = vm.read_matter(path, text)?
-    let page = vm.a.store(markdown_html(body))
+    let page = vm.a.store(markdown_html(body, vm.site.highlight))
     let u = id.to_u64()
     vm.units[u].page = page
     let exports = vm.units[u].exports
@@ -251,6 +263,7 @@ fn Vm.import_value(mut vm: Vm, id: u32, path: str, spec: str, pos: u32) -> Value
             vm.load_content()?
             [("getCollection", .GetCollection), ("getEntry", .GetEntry), ("render", .RenderEntry), ("defineCollection", .Identity)]
         }
+        "orbita/config" | "astro/config" => [("defineConfig", .Identity)]
         "astro:assets" | "orbita:assets" => [("Image", .Image)]
         "astro:components" | "orbita:components" => [("Code", .Code)]
         _ => []
@@ -299,7 +312,7 @@ fn Vm.asset_url(mut vm: Vm, file: str, pos: u32) -> str needs { std.sys.Fs } fai
     let name = name_of(file)
     let ext = ext_of(file)
     let stem = if ext == "" { name.clone() } else { name[0..name.len() - ext.len() - 1].clone() }
-    let public = "_assets/${percent_encode(stem, "-_.")}.${short_hash(bytes)}.$ext"
+    let public = "${vm.site.assets}/${percent_encode(stem, "-_.")}.${short_hash(bytes)}.$ext"
     let seen = false
     for a in vm.assets { if a.1 == public { seen = true } }
     let url = url_join(vm.site.base, "/$public")

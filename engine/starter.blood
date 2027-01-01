@@ -2,7 +2,7 @@
 namespace orbita
 
 const STARTER: [(str, str); 7] = [
-    ("orbita.config.json", "{\n  \"site\": \"https://example.com\"\n}\n"),
+    ("orbita.config.ts", "import { defineConfig } from \"orbita/config\";\n\n// Every setting is optional. Put your own address here before you publish.\nexport default defineConfig({\n  site: \"https://example.com\",\n});\n"),
     (".gitignore", "dist/\n"),
     (".vscode/settings.json", "{\n  \"files.associations\": { \"*.ao\": \"astro\" }\n}\n"),
     ("src/layouts/Base.ao", r###"---

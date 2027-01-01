@@ -1,0 +1,54 @@
+/// The settings file: what it may say, and what happens when it says something else.
+namespace orbita
+
+/// Builds a one-page site with these settings and answers one output file, or the error.
+fn with_settings(name: str, text: str, want: str) -> str {
+    built([(name.clone(), text.clone()), ("src/pages/index.ao", "---\nimport '@ui/a.css';\n---\n<p>{import.meta.env.TITLE}{import.meta.env.LIMIT + 1}</p>"), ("src/ui/a.css", "p{margin:0}"), ("src/pages/drafts/x.ao", "x")], want)
+}
+
+test "settings are written in TypeScript, JavaScript or JSON" {
+    let ts = "import { defineConfig, type OrbitaConfig } from 'orbita/config';\nimport { title } from './src/title.ts';\nconst more: Partial<OrbitaConfig> = { env: { TITLE: title, LIMIT: 2 } };\nexport default defineConfig({ alias: { '@ui': 'src/ui' }, ...more } satisfies OrbitaConfig);"
+    let files: Vec<(str, str)> = [("orbita.config.ts", ts), ("src/title.ts", "export const title: string = 'Hi';"), ("src/pages/index.ao", "---\nimport '@ui/a.css';\n---\n<p>{import.meta.env.TITLE} {import.meta.env.LIMIT + 1}</p>"), ("src/ui/a.css", "p{margin:0}")]
+    assert built(files, "index.html") == "<!DOCTYPE html>\n<style>p{margin:0}</style><p>Hi 3</p>\n"
+    let js = "export default ({ dev }) => ({ alias: { '@ui': './src/ui' }, env: { TITLE: dev ? 'dev' : 'built', LIMIT: 0 } })"
+    assert with_settings("orbita.config.js", js, "index.html").contains("<p>built1</p>")
+    assert with_settings("orbita.config.json", "{ \"alias\": { \"@ui\": \"src/ui\" } }", "index.html").contains("margin:0")
+}
+
+test "a site with an address gets a sitemap and robots.txt" {
+    let plain = "export default { site: 'https://ex.com', alias: { '@ui': 'src/ui' } }"
+    assert with_settings("orbita.config.ts", plain, "robots.txt") == "User-agent: *\nAllow: /\n\nSitemap: https://ex.com/sitemap.xml\n"
+    assert with_settings("orbita.config.ts", plain, "sitemap.xml").contains("<loc>https://ex.com/drafts/x/</loc>")
+    let picky = "export default { site: 'https://ex.com', alias: { '@ui': 'src/ui' }, sitemap: { exclude: ['/drafts/*'] }, robots: { disallow: ['/drafts/'] } }"
+    assert !with_settings("orbita.config.ts", picky, "sitemap.xml").contains("drafts")
+    assert with_settings("orbita.config.ts", picky, "robots.txt").contains("Disallow: /drafts/\n")
+    let none = "export default { site: 'https://ex.com', alias: { '@ui': 'src/ui' }, sitemap: false, robots: false }"
+    assert with_settings("orbita.config.ts", none, "sitemap.xml") == "(no such file)"
+    assert with_settings("orbita.config.ts", none, "robots.txt") == "(no such file)"
+}
+
+test "mistakes in the settings are named" {
+    let cases: Vec<(str, str)> = [
+        ("{ sitemaps: true }", "there is no setting `sitemaps`; did you mean `sitemap`?"),
+        ("{ port: 3000 }", "there is no setting `port`; did you mean `server.port`?"),
+        ("{ build: { asets: 'x' } }", "there is no setting `build.asets`; did you mean `build.assets`?"),
+        ("{ colour: 'red' }", "there is no setting `colour`"),
+        ("{ site: 5 }", "`site` must be text, not 5"),
+        ("{ site: 'example.com' }", "`site` must be a full address"),
+        ("{ sitemap: 'yes' }", "`sitemap` must be true or false, or an object, not text"),
+        ("{ server: { port: 1.5 } }", "`server.port` must be a whole number, not 1.5"),
+        ("{ server: { port: 70000 } }", "`server.port` must be from 1 to 65535"),
+        ("{ robots: { disallow: '/x' } }", "`robots.disallow` must be a list of text, not text"),
+        ("{ sitemap: true }", "`sitemap` needs `site`"),
+        ("{ alias: { x: '../y' } }", "the alias `x` points outside the project"),
+        ("[]", "the settings must be an object"),
+    ]
+    for c in cases {
+        let got = with_settings("orbita.config.ts", "export default ${c.0}", "index.html")
+        assert got.starts_with("! orbita.config.ts: ") && got.contains(c.1)
+    }
+    assert with_settings("orbita.config.ts", "export const a = 1", "index.html").contains("must be the default export")
+    assert with_settings("orbita.config.ts", "export default { site: }", "index.html").contains("orbita.config.ts:1:24")
+    let two = built([("orbita.config.ts", "export default {}"), ("orbita.config.json", "{}"), ("src/pages/index.ao", "x")], "index.html")
+    assert two.contains("are both settings of this site")
+}

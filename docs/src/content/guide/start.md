@@ -39,6 +39,6 @@ The finished site lands in `my-site/dist`. It is plain files, so any web host ca
 | `src/pages/` | One page per file. The path of the file is the address of the page. |
 | `src/content/` | Collections of Markdown or data files. |
 | `public/` | Copied into the site untouched. |
-| `orbita.config.json` | Settings, all of them optional. |
+| `orbita.config.ts` | Settings, all of them optional. |
 
 Components and layouts can live anywhere in `src/`.

@@ -1,4 +1,4 @@
-/// A whole site: its configuration, the routes under `src/pages` and the build.
+/// A whole site: the routes under `src/pages` and the build.
 namespace orbita
 
 /// What stopped a build, ready to be shown to a person.
@@ -12,42 +12,6 @@ impl std.Show for Failure {
 }
 
 pub fn Vm.failure(vm: Vm, f: Fault) -> Failure { Failure { msg: f.msg.clone(), place: vm.a.locate(f.pos) } }
-
-/// Settings from `orbita.config.json`, or the defaults when there is no such file.
-pub fn read_config(root: str, dev: bool) -> Config needs { std.sys.Fs } fails { Failure } {
-    let vm = Vm.new(Config { root: root.clone(), dev })
-    if !vm.is_file("orbita.config.json") { return Config { root: root.clone(), dev } }
-    let r: Result<Config, Fault> = try {
-        let text = vm.read_source("orbita.config.json", 0)?
-        let v = vm.parse_json("orbita.config.json", text)?
-        let c = Config { root: root.clone(), dev, site: vm.option(v, "site") }
-        if c.site != "" && !c.site.contains("://") { fail fault("`site` must be a full address such as https://example.com", 0) }
-        let base = vm.option(v, "base")
-        if base != "" { c.base = "/${clean_path(base) ?? ""}" }
-        let out = vm.option(v, "outDir")
-        if out != "" { c.out = clean_path(out) ?? "" }
-        // The output folder is emptied on every build, so it must not be one that holds sources.
-        for keep in ["", "src", "public", ".git"] {
-            if c.out == keep || (keep != "" && c.out.starts_with("$keep/")) { fail fault("`outDir` cannot be `$out`", 0) }
-        }
-        c.sitemap = truthy(vm, vm.prop(v, "sitemap"))
-        if c.sitemap && c.site == "" { fail fault("`sitemap` needs `site`", 0) }
-        if vm.prop(v, "redirects") is .Obj(id) {
-            for i in 0..vm.objs[id.to_u64()].keys.len() {
-                c.redirects.push((vm.a.text(vm.objs[id.to_u64()].keys[i]).to_owned(), vm.text_of(vm.objs[id.to_u64()].items[i])))
-            }
-        }
-        c
-    }
-    match move r {
-        .Ok(c) => c
-        .Err(f) => {
-            let e = vm.failure(f)
-            if e.place is .None { e.msg = "orbita.config.json: ${e.msg}" }
-            fail e
-        }
-    }
-}
 
 /// One file under `src/pages`.
 pub struct Route {
@@ -211,9 +175,6 @@ fn Output.write(mut o: Output, path: str, move bytes: Vec<u8>) needs { std.sys.F
     o.seen.push(path.clone())
 }
 
-/// Styles this small are cheaper inside the page than as a request of their own.
-const INLINE_CSS: u64 = 4096
-
 /// Builds the site in `site.root` into its output folder.
 pub fn build(move site: Config) -> Report needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
     let vm = Vm.new(move site)
@@ -237,6 +198,10 @@ pub fn Vm.set_env(mut vm: Vm) {
     vm.put_str(env, "PROD", .Bool(!vm.site.dev))
     let mode = vm.str(if vm.site.dev { "development" } else { "production" })
     vm.put_str(env, "MODE", mode)
+    for e in vm.site.env.clone() {
+        let v = vm.parse_json("env", e.1) catch { Fault { .. } => Value.Undefined }
+        vm.put_str(env, e.0, v)
+    }
     let meta = vm.plain()
     vm.put_str(meta, "env", env)
     let holder = vm.plain()
@@ -278,7 +243,9 @@ fn Vm.build_all(mut vm: Vm) -> Report needs { std.sys.Fs } fails { Fault } {
         let from = clean_path(r.0) ?? continue
         o.write(output_path("/$from", false), std.bytes.of_str(redirect_page(r.1)))?
     }
-    if vm.site.sitemap { o.write("sitemap.xml", std.bytes.of_str(sitemap(vm.site, pages)))? }
+    // Search engines only read `robots.txt` at the top of a site.
+    if vm.site.robots && vm.site.base == "/" && !o.seen.contains("robots.txt") { o.write("robots.txt", std.bytes.of_str(robots(vm.site)))? }
+    if vm.site.sitemap && !o.seen.contains("sitemap.xml") { o.write("sitemap.xml", std.bytes.of_str(sitemap(vm.site, pages)))? }
     remove_dir(final_dir)?
     std.sys.Fs.rename(o.dir, final_dir) catch { std.sys.IoError { .. } => fail fault("cannot replace the folder `${vm.site.out}`; is a file in it open elsewhere?", 0) }
     Report { pages, files: o.seen.len(), bytes: o.bytes, log: vm.log.clone() }
@@ -287,8 +254,8 @@ fn Vm.build_all(mut vm: Vm) -> Report needs { std.sys.Fs } fails { Fault } {
 /// Styles for the page's `<head>`: written out, or as a link to a file shared between pages.
 fn Vm.css_head(vm: Vm, css: str, mut o: Output) -> str needs { std.sys.Fs } fails { Fault } {
     if css == "" { return "" }
-    if css.len() <= INLINE_CSS { return "<style>$css</style>" }
-    let path = "_assets/style.${short_hash(std.bytes.of_str(css))}.css"
+    if css.len() <= vm.site.inline_css { return "<style>$css</style>" }
+    let path = "${vm.site.assets}/style.${short_hash(std.bytes.of_str(css))}.css"
     if !o.seen.contains(path) { o.write(path, std.bytes.of_str(css))? }
     "<link rel=\"stylesheet\" href=\"${url_join(vm.site.base, "/$path")}\">"
 }
@@ -303,11 +270,19 @@ fn remove_dir(path: str) needs { std.sys.Fs } fails { Fault } {
     std.sys.Fs.remove_tree(path) catch { std.sys.IoError { .. } => fail fault("cannot clear the folder `$path`", 0) }
 }
 
+fn robots(site: Config) -> str {
+    let out = "User-agent: *\n"
+    if site.disallow.len() == 0 { out.push("Allow: /\n") }
+    for d in site.disallow { out.push("Disallow: $d\n") }
+    if site.sitemap { out.push("\nSitemap: ${split_origin(site.site).0}/sitemap.xml\n") }
+    out
+}
+
 fn sitemap(site: Config, pages: Vec<str>) -> str {
     let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
     let origin = split_origin(site.site).0
     for p in pages {
-        if p == "/404" || p == "/500" { continue }
+        if p == "/404" || p == "/500" || address_matches(site.unlisted, p) { continue }
         let slash = if p == "/" { "" } else { "/" }
         out.push("  <url><loc>${html.escape_text("$origin${url_join(site.base, p)}$slash")}</loc></url>\n")
     }

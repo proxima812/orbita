@@ -125,7 +125,7 @@ test "what is not supported says so" {
         ("const r = structuredClone({ f() {} })", "! functions cannot be copied"),
         ("const r = Math.random()", "! Math.random would make every build different; pick a fixed value instead"),
         ("const a = {}; a.a = a; const r = JSON.stringify(a)", "! this value contains itself, so it cannot become JSON"),
-        ("const r = new URL('/x')", "! `/x` is not an absolute URL; set `site` in orbita.config.json"),
+        ("const r = new URL('/x')", "! `/x` is not an absolute URL; set `site` in the settings"),
     ]
     for c in cases { assert eval_js(c.0) == c.1 }
 }

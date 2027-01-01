@@ -81,7 +81,7 @@ blood build orbita.main --release -o orbita    # в Windows: orbita.exe
 | `engine/interp.blood`, `builtins.blood`, `dates.blood`, `format.blood`, `regex.blood`, `url.blood` | Выполняют скрипт: значения, функции, строки, списки, даты, `Intl`, регулярные выражения, адреса |
 | `engine/render.blood`, `css.blood` | Пишут HTML, заполняют слоты, изолируют стили, расставляют острова |
 | `engine/content.blood`, `markdown.blood` | Коллекции, метаданные, Markdown и подсветка кода |
-| `engine/load.blood` | Находит и связывает импорты |
+| `engine/load.blood`, `settings.blood` | Находит и связывает импорты, читает и проверяет настройки |
 | `engine/site.blood`, `dev.blood`, `main.blood` | Маршруты, сборка, сервер просмотра, командная строка |
 
 ## Разработка

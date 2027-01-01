@@ -10,12 +10,12 @@ Usage:
   orbita build [folder]      Write the finished site to dist/
 
 Options:
-  --port <number>            Port for `dev` (4321 by default)
+  --port <number>            Port for `dev` (4321, or `server.port` of the settings)
   -h, --help                 Show this help
   -v, --version              Show the version
 "
 
-struct Args { command: str = "", folder: str = ".", port: u16 = 4321, problem: str = "" }
+struct Args { command: str = "", folder: str = ".", port: u16 = 0, problem: str = "" }
 
 fn read_args(words: Vec<str>) -> Args {
     let a = Args {}
@@ -63,7 +63,10 @@ fn run_build(folder: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio
     }
 }
 
-fn run_dev(folder: str, port: u16) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Poll } {
+fn run_dev(folder: str, asked: u16) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Poll } {
+    // A mistake in the settings is shown in the browser, where it can be fixed and reloaded.
+    let site = read_config(folder, true) catch { Failure { .. } => Config {} }
+    let port = if asked == 0 { site.port } else { asked }
     if find_routes(folder).len() == 0 {
         say("error: there are no pages in `$folder/src/pages`")
         return 1
