@@ -190,3 +190,13 @@ test "moving from .astro to .ao goes wrong loudly" {
     let stale = built([("src/Card.ao", "a"), ("src/pages/index.ao", "---\nimport Card from '../Card.astro';\n---\n<Card />")], "index.html")
     assert stale.contains("there is `src/Card.ao`")
 }
+
+test "parameters in file names are written with !" {
+    let one = "---\nexport const getStaticPaths = () => [{ params: { year: 2026, id: 'a' } }];\n---\n{Astro.params.year} {Astro.params.id}"
+    assert built([("src/pages/!year-!id.ao", one)], "2026-a/index.html") == "<!DOCTYPE html>\n2026 a\n"
+    let many = "---\nexport const getStaticPaths = () => [{ params: { path: 'x/y' } }, { params: {} }];\n---\n({Astro.params.path})"
+    assert built([("src/pages/d/!!path.ao", many.clone())], "d/x/y/index.html") == "<!DOCTYPE html>\n(x/y)\n"
+    assert built([("src/pages/d/!!path.ao", many)], "d/index.html") == "<!DOCTYPE html>\n()\n"
+    let twins = built([("src/pages/!id.ao", "a"), ("src/pages/[id].ao", "b")], "index.html")
+    assert twins.contains("are the same page")
+}

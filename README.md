@@ -61,7 +61,7 @@ Each one is a folder you can copy and change: `./orbita dev examples/gym`.
 ## What it can do
 
 - **Components** with props, named slots, dynamic tags, recursion and scoped styles
-- **Pages from files**, including `[slug]` and `[...path]` routes, `getStaticPaths` and `paginate`
+- **Pages from files**, including `!id.ao` and `!!path.ao` for many pages from one file, `getStaticPaths` and `paginate`
 - **Content collections** from Markdown, YAML and JSON, with highlighted code
 - **Islands**: a module that loads at once, when idle, when visible or on a media query
 - **Preview** that reloads the browser and shows mistakes with the file, the line and the code around it
