@@ -161,6 +161,19 @@ fn plain(path: &Path) -> PathBuf {
     out
 }
 
+/// The path without symbolic links in it. The bundler names modules that way, so a project behind
+/// a link, such as anything in the temporary folder of macOS, would not be recognised otherwise.
+pub fn real(path: &Path) -> PathBuf {
+    let Ok(found) = path.canonicalize() else { return path.to_path_buf() };
+    // Windows answers in a form that most programs do not expect.
+    let text = found.to_string_lossy();
+    match (text.strip_prefix(r"\\?\UNC\"), text.strip_prefix(r"\\?\")) {
+        (Some(rest), _) => PathBuf::from(format!(r"\\{rest}")),
+        (_, Some(rest)) => PathBuf::from(rest),
+        _ => found,
+    }
+}
+
 /// The file that a path without an ending means.
 fn with_ending(path: &Path) -> PathBuf {
     if path.is_file() {
@@ -189,7 +202,7 @@ pub fn bundle(request: &Arc<Request>) -> Result<Bundle, Problem> {
             inline.insert(id.clone(), code.clone());
             id
         } else {
-            slashes(&with_ending(&path))
+            slashes(&real(&with_ending(&path)))
         };
         // The marks of parameters, as in `!id.ao`, do not belong in addresses.
         let name = stem.replace(['!', '[', ']', '.'], "");

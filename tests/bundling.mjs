@@ -1,13 +1,17 @@
 // Builds a small site whose scripts need bundling, and looks at every file that comes out.
 //   node tests/bundling.mjs ./proximity
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync, brotliDecompressSync } from "node:zlib";
 
 const proximity = resolve(process.argv[2] ?? "./proximity");
-const site = mkdtempSync(join(tmpdir(), "proximity-"));
+const folder = mkdtempSync(join(tmpdir(), "proximity-"));
+// The site is reached through a link, as it is in the temporary folder of macOS.
+const site = join(folder, "site");
+mkdirSync(join(folder, "real"));
+symlinkSync(join(folder, "real"), site, "junction");
 const files = {
   "proximity.config.ts": `import { defineConfig } from "proximity/config";
 export default defineConfig({ base: "/docs", env: { LIMIT: 3 }, alias: { "@lib": "src/lib" }, build: { compress: true, inlineScripts: 400 } });`,
@@ -73,6 +77,7 @@ const build = () => {
 };
 
 const said = build();
+if (!existsSync(join(site, "dist/index.html"))) { console.log(`The site was not built:\n${said}`); process.exit(1); }
 const page = read("index.html");
 const names = readdirSync(join(site, "dist/_assets"));
 const script = (start) => names.find((n) => n.startsWith(start + ".") && n.endsWith(".js"));
@@ -128,6 +133,6 @@ try {
 }
 
 await new Promise((r) => setTimeout(r, 300));
-if (process.env.KEEP) console.log(site); else rmSync(site, { recursive: true, force: true });
+if (process.env.KEEP) console.log(site); else rmSync(folder, { recursive: true, force: true });
 console.log(wrong ? `${wrong} wrong` : "all right");
 process.exit(wrong ? 1 : 0);

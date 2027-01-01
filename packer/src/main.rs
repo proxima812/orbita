@@ -155,7 +155,7 @@ fn run(path: &Path) -> Result<Report, Problem> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read the request: {e}"))?;
     let mut request: Request = serde_json::from_str(&text).map_err(|e| format!("the request is not understood: {e}"))?;
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
-    request.root = here.join(&request.root);
+    request.root = scripts::real(&here.join(&request.root));
     request.dir = here.join(&request.dir);
     let request = Arc::new(request);
 
