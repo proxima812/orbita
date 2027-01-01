@@ -43,7 +43,7 @@ const guide = (await getCollection("guide")).sort((a, b) => a.data.order - b.dat
     <section class="island">
       <h2>Script only where you ask for it</h2>
       <p>This counter is an island. Its module is fetched when it scrolls into view.</p>
-      <div client:visible client:module={link("/islands/counter.js")} client:props={{ start: 0 }}>
+      <div client:visible client:module="../islands/counter.ts" client:props={{ start: 0 }}>
         <button type="button" disabled>Loading</button>
       </div>
     </section>

@@ -34,9 +34,20 @@ A setting with a wrong name or a wrong kind of value stops the build, and the me
 | `server.port` | The port of the preview | `4321` |
 | `build.assets` | The folder for files named by their content | `_assets` |
 | `build.inlineCss` | Styles up to this many bytes are written into the page | `4096` |
+| `build.inlineScripts` | Scripts up to this many bytes are written into the page | `4096` |
+| `build.minify` | `false` to leave files readable, or `{ js, css, html }` to choose | `true` |
+| `build.target` | The oldest browsers you care about: `["chrome100", "safari15"]` | Browsers since spring 2023 |
+| `build.sourcemap` | Writes source maps next to scripts | `false` |
+| `build.compress` | Also writes `.gz` and `.br` files, for servers that send them | `false` |
 | `markdown.highlight` | Colours in code blocks | `true` |
 
 Links in your pages are written as you wrote them, so add `import.meta.env.BASE_URL` in front when you use a `base`. Search engines read `robots.txt` only at the top of an address, so a site with a `base` does not get one. A `robots.txt` or `sitemap.xml` of your own in `public/` is left alone.
+
+## What happens to your files
+
+Scripts, styles and pages are made smaller. Newer CSS, such as nesting, is rewritten for the browsers in `build.target`. In pages only comments and repeated white space go, and never inside `<pre>` or `<textarea>`. If you show white space elsewhere with CSS, set `build.minify` to `{ html: false }`.
+
+Files in `public/` are copied as they are.
 
 ## Images and other files
 

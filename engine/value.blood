@@ -135,6 +135,10 @@ pub struct Vm {
     pub label: u32
     /// Files that pages refer to, as (source path, public path).
     pub assets: Vec<(str, str)>
+    /// Scripts that pages load, before they are bundled.
+    pub scripts: Vec<PageScript>
+    /// `import.meta.env`.
+    pub env: Value
     /// Names the renderer looks up for every element.
     pub unit_name: u32
     pub slots_name: u32
@@ -152,6 +156,7 @@ pub struct Page {
     pub url: Value = .Undefined
     /// Units whose styles the page needs.
     pub css: Vec<u32> = []
+    /// Finished `<script>` tags for the end of the page.
     pub scripts: Vec<str> = []
     pub islands: bool = false
     /// What `Astro.seo` said about the page.
@@ -203,6 +208,17 @@ pub struct Config {
     /// Styles this small are cheaper inside the page than as a request of their own.
     pub inline_css: u64 = 4096
     pub highlight: bool = true
+    /// Whether `orbita-pack` is there to finish the site.
+    pub pack: bool = false
+    pub minify_js: bool = true
+    pub minify_css: bool = true
+    pub minify_html: bool = true
+    pub sourcemap: bool = false
+    pub compress: bool = false
+    /// The browsers that scripts and styles are written for.
+    pub target: Vec<str> = []
+    /// Scripts this small are cheaper inside the page than as a request of their own.
+    pub inline_js: u64 = 4096
     pub lang: str = ""
     pub seo: SeoSettings = SeoSettings {}
     /// Serving a preview rather than building.
@@ -213,7 +229,7 @@ pub fn Vm.new(move site: Config) -> Vm {
     let vm = Vm {
         a: Ast.new(), objs: [], scopes: [], closures: 0, regexes: [], extras: Map.new(), label: 0, units: [], unit_index: Map.new(),
         entries: [], log: [], page: Page {}, site, depth: 0, steps: 0, now_ms: 0.0, short: false,
-        max_steps: 400_000_000, assets: [], unit_name: 0, slots_name: 0, vars_name: 0,
+        max_steps: 400_000_000, assets: [], scripts: [], env: .Undefined, unit_name: 0, slots_name: 0, vars_name: 0,
     }
     vm.scopes.push(Scope { parent: NO_SCOPE, vars: [], func: true })
     vm.unit_name = vm.a.intern("*unit*")

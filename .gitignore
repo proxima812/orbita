@@ -2,5 +2,8 @@ dist/
 dist.tmp/
 *.exe
 /orbita
+/orbita-pack
 .blood/
+.orbita/
+node_modules/
 packer/target/

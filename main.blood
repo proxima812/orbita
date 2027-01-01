@@ -43,11 +43,23 @@ fn read_args(words: Vec<str>) -> Args {
 
 fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
 
-fn run_build(folder: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+/// Browsers of the last years, which is what sites are written for unless they say otherwise.
+const TARGET: [str; 6] = ["es2022", "chrome111", "edge111", "firefox114", "safari16.4", "ios16.4"]
+
+fn run_build(folder: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } {
     let started = std.time.Timer.start()
     let r: Result<Report, Failure> = try {
         let site = read_config(folder, false)?
-        build(move site)?
+        let packer = find_packer()
+        site.pack = packer != ""
+        if site.target.len() == 0 { for t in TARGET { site.target.push(t.clone()) } }
+        let w = write_site(move site)?
+        if w.packing.request != "" {
+            let done = pack(packer, w.packing)?
+            for line in done.warnings { say("  $line") }
+        }
+        finish(w)?
+        w.report
     }
     match move r {
         .Ok(report) => {
@@ -65,7 +77,7 @@ fn run_build(folder: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio
     }
 }
 
-fn run_dev(folder: str, asked: u16) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Poll } {
+fn run_dev(folder: str, asked: u16) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Env } {
     // A mistake in the settings is shown in the browser, where it can be fixed and reloaded.
     let site = read_config(folder, true) catch { Failure { .. } => Config {} }
     let port = if asked == 0 { site.port } else { asked }
@@ -74,7 +86,7 @@ fn run_dev(folder: str, asked: u16) -> u8 needs { std.sys.Fs, std.sys.Clock, std
         return 1
     }
     say("orbita $VERSION\n\n  http://localhost:$port\n\nPress Ctrl+C to stop.\n")
-    provide { Preview(folder.clone()) } {
+    provide { Preview(folder.clone(), find_packer()) } {
         http.serve(port) catch {
             std.sys.IoError { .. } => {
                 say("error: cannot listen on port $port; is it in use? Try --port ${if port == 65535 { 4321 } else { port + 1 }}")

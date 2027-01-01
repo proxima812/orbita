@@ -6,7 +6,7 @@ const CONFIG_FILES: [str; 4] = ["orbita.config.ts", "orbita.config.js", "orbita.
 
 /// Each setting and what it may be: `text`, `bool`, `number`, `list` (of text), `map` (from
 /// names to text, numbers or switches) or `group` (settings of its own, named below it).
-const SETTINGS: [(str, str); 30] = [
+const SETTINGS: [(str, str); 38] = [
     ("site", "text"),
     ("base", "text"),
     ("outDir", "text"),
@@ -35,6 +35,14 @@ const SETTINGS: [(str, str); 30] = [
     ("build", "group"),
     ("build.assets", "text"),
     ("build.inlineCss", "number"),
+    ("build.inlineScripts", "number"),
+    ("build.minify", "bool|group"),
+    ("build.minify.js", "bool"),
+    ("build.minify.css", "bool"),
+    ("build.minify.html", "bool"),
+    ("build.target", "text|list"),
+    ("build.sourcemap", "bool"),
+    ("build.compress", "bool"),
     ("markdown", "group"),
     ("markdown.highlight", "bool"),
 ]
@@ -69,6 +77,16 @@ pub fn read_config(root: str, dev: bool) -> Config needs { std.sys.Fs } fails { 
             fail e
         }
     }
+}
+
+/// A preview is for reading: nothing is made smaller, and every script keeps its source.
+pub fn Config.for_preview(mut c: Config) {
+    c.minify_js = false
+    c.minify_css = false
+    c.minify_html = false
+    c.compress = false
+    c.sourcemap = true
+    c.target = []
 }
 
 /// What the file says: an object, or what its function answers.
@@ -264,6 +282,22 @@ fn Vm.config_of(mut vm: Vm, v: Value) -> Config fails { Fault } {
         if c.assets == "" { fail fault("`build.assets` must be the name of a folder", 0) }
     }
     if vm.within(v, "build", "inlineCss") is .Num(n) { c.inline_css = n.to_u64() }
+    if vm.within(v, "build", "inlineScripts") is .Num(n) { c.inline_js = n.to_u64() }
+    let minify = vm.within(v, "build", "minify")
+    if minify is .Bool(b) {
+        c.minify_js = b
+        c.minify_css = b
+        c.minify_html = b
+    }
+    if minify is .Obj(_) {
+        if vm.prop(minify, "js") is .Bool(b) { c.minify_js = b }
+        if vm.prop(minify, "css") is .Bool(b) { c.minify_css = b }
+        if vm.prop(minify, "html") is .Bool(b) { c.minify_html = b }
+    }
+    let target = vm.within(v, "build", "target")
+    if target is .Str(_) { c.target = [vm.text_of(target)] } else if !is_nullish(target) { c.target = vm.texts(target) }
+    if vm.within(v, "build", "sourcemap") is .Bool(b) { c.sourcemap = b }
+    if vm.within(v, "build", "compress") is .Bool(b) { c.compress = b }
     if vm.within(v, "markdown", "highlight") is .Bool(b) { c.highlight = b }
     c
 }

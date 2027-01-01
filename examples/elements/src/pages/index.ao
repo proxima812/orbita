@@ -10,7 +10,7 @@ const [first, last] = [Math.min(...years), Math.max(...years)];
 const blocks = { s: "Soft, eager metals", p: "Everything from air to lead", d: "The metals we build with", f: "Rare earths and nuclear fuel" };
 ---
 <Page title="The elements" description="All 118 elements, a page each, and the year when each was found.">
-  <main client:load client:module={link("/islands/table.js")}>
+  <main client:load client:module="../islands/table.ts">
     <div class="intro">
       <h1>The elements</h1>
       <div class="controls" hidden>
