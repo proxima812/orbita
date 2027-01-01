@@ -25,7 +25,7 @@ import raw from "./dot.svg?raw";
 interface Props { start: number }
 export default async function mount(el: HTMLElement, props: Props): Promise<void> {
   const { later } = await import("./later");
-  el.textContent = loud(\`\${props.start + step()} \${icon} \${raw.length} \${later()} \${import.meta.env.BASE_URL}\`);
+  el.textContent = loud(\`\${props.start + step()} \${icon.src} \${raw.length} \${later()} \${import.meta.env.BASE_URL}\`);
 }`,
   "src/islands/later.ts": `export const later = (): string => "LATER";`,
   "src/islands/dot.svg": `<svg xmlns="http://www.w3.org/2000/svg"/>`,

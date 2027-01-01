@@ -68,7 +68,7 @@ pub fn Vm.read_source(vm: Vm, path: str, pos: u32) -> str needs { std.sys.Fs } f
 fn Vm.aliased(vm: Vm, spec: str) -> Option<str> {
     for a in vm.site.alias {
         if spec == a.0 { return .Some(a.1.clone()) }
-        let rest = std.text.strip_prefix(spec, "${std.text.strip_suffix(a.0, "/") ?? a.0.clone()}/") ?? continue
+        let rest = std.text.strip_prefix(spec, "${a.0}/") ?? continue
         return .Some("${a.1}/$rest")
     }
     .None
@@ -82,10 +82,11 @@ fn Vm.resolve_import(vm: Vm, from: str, spec: str, pos: u32) -> str needs { std.
         spec.clone()
     } else if vm.aliased(spec) is .Some(p) {
         p
-    } else if spec.starts_with("@/") || spec.starts_with("~/") {
-        "src/${spec[2..spec.len()]}"
     } else {
-        fail fault("cannot import `$spec`: packages from npm are not supported, only files of this project", pos)
+        let names: Vec<str> = []
+        for a in vm.site.alias { names.push(a.0.clone()) }
+        let hint = nearest(spec.split("/")[0], names)
+        fail fault("cannot import `$spec`: ${if hint == "" { "packages from npm are not supported here, only files of this project" } else { "there is no such short name$hint" }}", pos)
     }
     let path = clean_path(raw) ?? fail fault("`$spec` points outside the project", pos)
     if vm.is_file(path) { return path }
@@ -335,6 +336,7 @@ fn Vm.load_content(mut vm: Vm) needs { std.sys.Fs } fails { Fault } {
         let text = vm.read_source(path, 0)?
         vm.add_entry(f[0..slash].clone(), std.text.strip_suffix(id, "/index") ?? id.clone(), path, text)?
     }
+    vm.check_entries()?
 }
 
 /// Every file below `dir`, as paths relative to it, in name order. A missing folder is empty.

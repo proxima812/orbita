@@ -73,6 +73,8 @@ jobs:
         run: |
           blood build orbita.main --release -o orbita
           node tests/bundling.mjs ./orbita
+          npm install --prefix "$RUNNER_TEMP/ts" --no-audit --no-fund --ignore-scripts typescript@6.0.3
+          node tests/types.mjs ./orbita "$RUNNER_TEMP/ts/node_modules/typescript"
           sh examples/build.sh ./orbita
           node tests/links.mjs docs/dist orbita
 

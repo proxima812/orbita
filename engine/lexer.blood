@@ -24,12 +24,16 @@ pub struct Parser {
     pub imports: Vec<Import>
     /// Names a module exports, each paired with the local binding behind it.
     pub exports: Vec<(u32, u32)>
+    /// What to change in the markup to make it TypeScript; see `types.blood`.
+    pub marks: Vec<Mark>
+    /// Where the scripts for the browser are.
+    pub scripts: Vec<(u64, u64)>
 }
 
 pub fn Parser.new(move a: Ast, text: str, base: u32) -> Parser {
     Parser {
         a, src: std.bytes.of_str(text), base, pos: 0, depth: 0,
-        tok: Tok { kind: .Eof, at: 0, end: 0, nl: false }, imports: [], exports: [],
+        tok: Tok { kind: .Eof, at: 0, end: 0, nl: false }, imports: [], exports: [], marks: [], scripts: [],
     }
 }
 

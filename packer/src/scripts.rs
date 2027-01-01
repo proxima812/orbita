@@ -127,7 +127,9 @@ impl Plugin for Sources {
             return js(format!("export default {};", css::quoted(&std::fs::read_to_string(path)?)));
         }
         if kind == "url" || FILES.contains(&ext.as_str()) {
-            return js(format!("export default {};", css::quoted(&self.request.asset(path, &std::fs::read(path)?)?)));
+            let address = css::quoted(&self.request.asset(path, &std::fs::read(path)?)?);
+            // The same object that an import in a component answers.
+            return js(if kind == "url" { format!("export default {address};") } else { format!("export default {{ src: {address}, format: {} }};", css::quoted(&ext)) });
         }
         if ext == "css" {
             return js(css::module(&std::fs::read_to_string(path)?, path, &self.request).map_err(problem)?);
@@ -199,7 +201,8 @@ pub fn bundle(request: &Arc<Request>) -> Result<Bundle, Problem> {
     define.push(("import.meta.env".into(), serde_json::Value::Object(request.env.clone()).to_string()));
     let mode = request.env.get("MODE").and_then(|m| m.as_str()).unwrap_or("production");
     define.push(("process.env.NODE_ENV".into(), css::quoted(mode)));
-    let alias = request.alias.iter().map(|(name, folder)| (name.trim_end_matches('/').to_string(), vec![Some(slashes(&plain(&root.join(folder))))]));
+    // Longer names come first, so that `@ui/icons` wins over `@ui`.
+    let alias = request.alias.iter().rev().map(|(name, folder)| (name.trim_end_matches('/').to_string(), vec![Some(slashes(&plain(&root.join(folder))))]));
     let transform = BundlerTransformOptions { target: Some(Either::Right(request.target.clone())), ..Default::default() };
     let options = BundlerOptions {
         input: Some(input),

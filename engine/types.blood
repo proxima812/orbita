@@ -1,0 +1,405 @@
+/// Types for editors and for `orbita check`. Everything goes to `.orbita/`: what the engine
+/// provides, what the collections hold, and every component rewritten as TypeScript, so that its
+/// props are known wherever it is used.
+namespace orbita
+
+/// The folder with everything the engine makes for itself.
+const OWN_DIR: str = ".orbita"
+
+/// A change that turns a piece of a component into TypeScript.
+pub struct Mark { pub from: u64, pub to: u64, pub with: str }
+
+/// A file of the project rewritten as TypeScript.
+pub struct Typed {
+    /// The file it was made from, and the file it is written to, from the root of the project.
+    pub source: str
+    pub path: str
+    pub text: str
+    /// Pieces that were copied: where they are in `text`, where they came from, how long they are.
+    pub copied: Vec<(u64, u64, u64)>
+}
+
+/// Where the byte `at` of the rewritten file came from.
+fn Typed.origin(t: Typed, at: u64) -> u64 {
+    let last: u64 = 0
+    for c in t.copied {
+        if at < c.0 { return last }
+        if at < c.0 + c.2 { return c.1 + (at - c.0) }
+        last = c.1 + c.2
+    }
+    last
+}
+
+/// `text` from `from` to `to` with the marks inside it applied.
+fn Typed.carry(mut t: Typed, text: str, from: u64, to: u64, marks: Vec<Mark>) {
+    let at = from
+    // What was added at `at`: a piece that was read twice is marked twice.
+    let added: Vec<str> = []
+    for m in marks {
+        if m.from < at || m.to > to { continue }
+        if m.from > at { added = [] }
+        if m.from == m.to {
+            if added.contains(m.with) { continue }
+            added.push(m.with.clone())
+        }
+        t.copied.push((t.text.len(), at, m.from - at))
+        t.text.push(text[at..m.from])
+        t.text.push(m.with)
+        at = m.to
+    }
+    t.copied.push((t.text.len(), at, to - at))
+    t.text.push(text[at..to])
+}
+
+/// A component as TypeScript, followed by the scripts it sends to the browser.
+pub fn typed_component(path: str, text: str) -> Vec<Typed> fails { Fault } {
+    let a = Ast.new()
+    let (marks, scripts) = component_marks(mut a, path, text)?
+    marks.sort_by { x, y => if x.from < y.from { .Less } else if x.from > y.from { .Greater } else { .Equal } }
+    let (from, to, rest) = split_fences(text)
+    let script = text[from..to].clone()
+    let here = "$OWN_DIR/types/$path"
+    let t = Typed { source: path.clone(), path: "$here.tsx", text: "", copied: [] }
+    let params = params_type(path)
+    let props = if declares(script, "Props") { "Props" } else if exports_name(script, "getStaticPaths") { "import(\"orbita\").PropsOf<typeof getStaticPaths>" } else { "Record<string, any>" }
+    t.text.push("/* Made by Orbita from $path. */ declare const Astro: import(\"orbita\").AstroGlobal<$props, $params>; declare const Orbita: typeof Astro;")
+    let own: Vec<Mark> = []
+    if paths_argument(script) is .Some(i) { own.push(Mark { from: from + i, to: from + i, with: ": import(\"orbita\").PathsOptions" }) }
+    t.carry(text, from, to, own)
+    t.text.push("\n;<>")
+    t.carry(text, rest, text.len(), marks)
+    let name = std.text.replace(name_of(path), ".", "_").replace("!", "").replace("-", "_").replace("[", "").replace("]", "")
+    t.text.push("</>;\nexport default function Component_$name(_props: $props): any {}\n")
+    let out: Vec<Typed> = [move t]
+    let n: u64 = 0
+    for s in scripts {
+        let c = Typed { source: path.clone(), path: "$here.script$n.ts", text: "", copied: [] }
+        c.carry(text, s.0, s.1, [])
+        c.text.push("\nexport {};\n")
+        out.push(move c)
+        n += 1
+    }
+    out
+}
+
+/// Reads the markup of a component for what TypeScript would not understand in it, and for the
+/// scripts it sends to the browser.
+fn component_marks(mut a: Ast, path: str, text: str) -> (Vec<Mark>, Vec<(u64, u64)>) fails { Fault } {
+    let base = a.add_source(path, text)
+    let (_, _, rest) = split_fences(text)
+    let p = Parser.new(std.mem.replace(mut a, Ast.new()), text, base)
+    p.pos = rest
+    let r: Result<Ids, Fault> = try { p.children("", rest)? }
+    a = std.mem.replace(mut p.a, Ast.new())
+    if r is .Err(f) { fail fault(f.msg, f.pos) }
+    (std.mem.take(mut p.marks), std.mem.take(mut p.scripts))
+}
+
+/// Whether a script declares or imports a type with this name.
+fn declares(script: str, name: str) -> bool {
+    for word in ["interface $name", "type $name"] {
+        let at: u64 = 0
+        while find_text(script, word, at) is .Some(i) {
+            at = i + word.len()
+            if at >= script.len() || !is_word_byte(script.byte(at)) { return true }
+        }
+    }
+    for line in script.split("\n") {
+        if !line.trim().starts_with("import ") { continue }
+        for part in line.split(",") { if part.contains(name) && (part.contains("{") || part.contains("}") || part.trim() == name) { return true } }
+    }
+    false
+}
+
+fn exports_name(script: str, name: str) -> bool {
+    for line in script.split("\n") {
+        let l = line.trim()
+        if l.starts_with("export ") && l.contains(name) { return true }
+    }
+    false
+}
+
+/// Where the type of the argument of `getStaticPaths` belongs, when it has an argument without one.
+fn paths_argument(script: str) -> Option<u64> {
+    let start = find_text(script, "function getStaticPaths(", 0) ?? return .None
+    let from = start + "function getStaticPaths(".len()
+    let end = find_text(script, ")", from) ?? return .None
+    let inside = script[from..end].trim()
+    if inside == "" || !inside.ends_with("}") { return .None }
+    .Some(end)
+}
+
+/// `{ id: string }` for a page in `!id.ao`.
+fn params_type(path: str) -> str {
+    let file = std.text.strip_prefix(path, "src/pages/") ?? return "Record<string, string | undefined>"
+    let route = route_of(file) ?? return "Record<string, string | undefined>"
+    let parts: Vec<str> = []
+    let at: u64 = 0
+    while find_text(route.pattern, "[", at) is .Some(i) {
+        let end = find_text(route.pattern, "]", i) ?? break
+        let name = route.pattern[i + 1..end].clone()
+        parts.push(if name.starts_with("...") { "${name[3..name.len()]}: string | undefined" } else { "$name: string" })
+        at = end
+    }
+    if parts.len() == 0 { "{}" } else { "{ ${std.text.join(parts, "; ")} }" }
+}
+
+/// The part of the types that depends on the site: its collections, environment and address.
+fn Vm.site_types(mut vm: Vm) -> str {
+    let names: Vec<str> = []
+    for s in vm.site.collections { names.push(s.0.clone()) }
+    for e in vm.entries { if !names.contains(e.collection) { names.push(e.collection.clone()) } }
+    let address = vm.site.site != ""
+    let out = "// What this site holds. Made by Orbita, changed on every build.\n\ndeclare module \"orbita:content\" {\n  interface Collections {\n"
+    for n in names {
+        let fields: Option<Vec<Field>> = .None
+        for s in vm.site.collections { if s.0 == n { fields = .Some(s.1.clone()) } }
+        let all = fields ?? vm.seen_fields(n)
+        out.push("    ${key_text(n)}: ${fields_type(all)};\n")
+    }
+    out.push("  }\n}\n\ndeclare module \"orbita\" {\n  type Site = ${if address { "URL" } else { "undefined" }};\n}\n\ndeclare global {\n  interface ImportMetaEnv {\n")
+    out.push("    readonly SITE: ${if address { "string" } else { "undefined" }};\n")
+    for e in vm.site.env {
+        let kind = if e.1.starts_with("\"") { "string" } else if e.1 == "true" || e.1 == "false" { "boolean" } else { "number" }
+        out.push("    readonly ${key_text(e.0)}: $kind;\n")
+    }
+    out.push("  }\n}\n\nexport {};\n")
+    out
+}
+
+/// The settings TypeScript needs, for a `tsconfig.json` of the project to extend.
+fn Vm.typescript_settings(vm: Vm, components: Vec<str>) -> str {
+    let files: Vec<str> = []
+    for c in components { files.push(quote_json("../$c")) }
+    let paths: Vec<str> = []
+    for n in vm.site.alias {
+        for end in ["", "/*"] {
+            paths.push("      ${quote_json("${n.0}$end")}: [${quote_json("../${n.1}$end")}, ${quote_json("./types/${n.1}$end")}]")
+        }
+    }
+    TSCONFIG.replace("PATHS", std.text.join(paths, ",\n")).replace("FILES", std.text.join(files, ", "))
+}
+
+/// What `orbita check` gives to TypeScript: the settings of the project without the components
+/// themselves, which only the language server can read.
+fn check_settings_of(own: bool) -> str {
+    "{\n  \"extends\": \"${if own { "../tsconfig.json" } else { "./tsconfig.json" }}\",\n  \"files\": [\"./orbita.d.ts\"]\n}\n"
+}
+
+const TSCONFIG: str = r###"{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "jsx": "preserve",
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "allowArbitraryExtensions": true,
+    "skipLibCheck": true,
+    "rootDirs": ["..", "./types"],
+    "paths": {
+PATHS
+    }
+  },
+  "files": [FILES],
+  "include": ["../src/**/*", "../orbita.config.ts", "./orbita.d.ts", "./site.d.ts", "./types/**/*"]
+}
+"###
+
+fn image_modules() -> str {
+    let out = ""
+    for k in IMAGE_KINDS { out.push("declare module \"*.$k\" {\n  const file: import(\"orbita\").ImageFile;\n  export default file;\n}\n") }
+    out
+}
+
+/// Writes `.orbita/`, and answers the components in it. Files that did not change are left alone,
+/// so that editors do not start over.
+pub fn Vm.write_types(mut vm: Vm) -> Vec<Typed> needs { std.sys.Fs } fails { Fault } {
+    let root = vm.site.root.clone()
+    vm.load_content()?
+    let all: Vec<Typed> = []
+    let broken: Vec<str> = []
+    let components: Vec<str> = []
+    let files: Vec<str> = []
+    list_files(under(root, "src"), "src/", false, mut files)
+    for f in files {
+        let ext = ext_of(f)
+        if ext != "ao" && ext != "astro" { continue }
+        components.push(f.clone())
+        let text = vm.read_source(f, 0)?
+        let made: Result<Vec<Typed>, Fault> = try { typed_component(f, text)? }
+        match move made {
+            .Ok(list) => { for t in list { all.push(t.clone()) } }
+            // The mistake is reported by whoever loads the component. Until it is gone, editors
+            // keep what they knew.
+            .Err(_) => broken.push(f.clone())
+        }
+    }
+    let wanted: Vec<str> = []
+    // YAML is typed by what it holds, as TypeScript itself does for JSON.
+    for f in files {
+        let ext = ext_of(f)
+        if (ext != "yaml" && ext != "yml") || f.starts_with("src/content/") { continue }
+        let data = vm.import_value(0, "src/x", "/$f", 0) catch { Fault { .. } => continue }
+        let shape = field_type(vm.field_seen([vm.prop(data, "default")], ""))
+        let path = "$OWN_DIR/types/${f[0..f.len() - ext.len() - 1]}.d.$ext.ts"
+        write_changed(under(root, path), "declare const data: $shape;\nexport default data;\n")?
+        wanted.push(path)
+    }
+    for t in all {
+        wanted.push(t.path.clone())
+        write_changed(under(root, t.path), t.text)?
+    }
+    for t in [("orbita.d.ts", ORBITA_TYPES.replace("IMAGES", image_modules())), ("site.d.ts", vm.site_types()), ("tsconfig.json", vm.typescript_settings(components)), (".gitignore", "*\n")] {
+        write_changed(under(root, "$OWN_DIR/${t.0}"), t.1)?
+    }
+    // Components that are gone must not be found any more.
+    let there: Vec<str> = []
+    list_files(under(root, "$OWN_DIR/types"), "$OWN_DIR/types/", false, mut there)
+    for f in there { if !wanted.contains(f) && !broken.contains(source_of(f)) { std.sys.Fs.remove(under(root, f)) catch { std.sys.IoError { .. } => () } } }
+    all
+}
+
+/// The component a file of `.orbita/types` was made from.
+fn source_of(path: str) -> str {
+    let f = std.text.strip_prefix(path, "$OWN_DIR/types/") ?? return ""
+    for end in [".ao", ".astro"] { if find_text(f, "$end.", 0) is .Some(i) { return f[0..i + end.len()].clone() } }
+    ""
+}
+
+fn write_changed(path: str, text: str) needs { std.sys.Fs } fails { Fault } {
+    if (std.sys.Fs.read_text(path) catch { _ => "" }) == text { return }
+    let r: Result<(), std.sys.IoError> = try {
+        std.sys.Fs.make_dir_all(dir_of(path))?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    }
+    if r is .Err(_) { fail fault("cannot write `$path`", 0) }
+}
+
+/// Writes the types of the project in `site.root`.
+pub fn make_types(move site: Config) -> Vec<Typed> needs { std.sys.Fs } fails { Failure } {
+    if find_routes(site.root).len() == 0 { fail Failure { msg: "there are no pages in `${site.root}/src/pages`", place: .None } }
+    let vm = Vm.new(move site)
+    let r: Result<Vec<Typed>, Fault> = try { vm.write_types()? }
+    match move r {
+        .Ok(all) => all
+        .Err(f) => fail vm.failure(f)
+    }
+}
+
+// `orbita check`
+
+/// What TypeScript said, with every place moved back to the file a person wrote.
+pub fn read_complaints(said: str, all: Vec<Typed>, root: str) -> Vec<Failure> needs { std.sys.Fs } {
+    let out: Vec<Failure> = []
+    for line in said.split("\n") {
+        let l = std.text.trim_end(line)
+        if l == "" { continue }
+        // Explanations of an error are indented below it.
+        if l.starts_with(" ") {
+            if out.len() > 0 { out[out.len() - 1].msg.push("\n$l") }
+            continue
+        }
+        let mark = find_text(l, "): error TS", 0) ?? continue
+        let from = std.text.rfind(l[0..mark].clone(), "(") ?? continue
+        let place = l[from + 1..mark].clone().split(",")
+        let number = std.num.parse_u64(place[0]) ?? 0
+        let column = if place.len() > 1 { std.num.parse_u64(place[1]) ?? 1 } else { 1 }
+        let code_end = find_text(l, ":", mark + 3) ?? continue
+        let code = l[mark + "): error ".len()..code_end].clone()
+        // A component may end early with `return`.
+        if code == "TS1108" { continue }
+        let path = l[0..from].clone().replace("\\", "/")
+        let msg = "${l[code_end + 1..l.len()].trim()} ($code)"
+        let made: Option<u64> = .None
+        for i in 0..all.len() { if all[i].path == path { made = .Some(i) } }
+        if made is .Some(i) {
+            let source = std.sys.Fs.read_text(under(root, all[i].source)) catch { _ => "" }
+            let at = std.num.min(all[i].origin(offset_of(all[i].text, number, column)), source.len())
+            let a = Ast.new()
+            let base = a.add_source(all[i].source, source)
+            out.push(Failure { msg, place: a.locate(base + at.to_u32()) })
+            continue
+        }
+        let source = std.sys.Fs.read_text(under(root, path)) catch { _ => "" }
+        let lines = source.split("\n").len()
+        out.push(Failure { msg, place: if source == "" || number == 0 || number > lines { .None } else { .Some(Place { path, line: number, col: column, excerpt: excerpt_of(source, number) }) } })
+    }
+    out
+}
+
+/// The byte at a line and a column, which counts UTF-16 units as TypeScript does.
+fn offset_of(text: str, line: u64, column: u64) -> u64 {
+    let bytes: [u8] = text
+    let at: u64 = 0
+    let n: u64 = 1
+    while at < bytes.len() && n < line {
+        if bytes[at] == '\n' { n += 1 }
+        at += 1
+    }
+    let units: u64 = 1
+    while at < bytes.len() && units < column {
+        let c = bytes[at]
+        let size: u64 = if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+        units += if size == 4 { 2 } else { 1 }
+        at += size
+    }
+    at
+}
+
+/// The compiler of TypeScript that is installed for a project, as a path from its root, or empty.
+fn find_typescript(root: str) -> str needs { std.sys.Fs } {
+    let up = ""
+    for _ in 0..8 {
+        let path = "${up}node_modules/typescript/bin/tsc"
+        if (std.sys.Fs.exists(under(root, path)) catch { std.sys.IoError { .. } => false }) { return path }
+        up.push("../")
+    }
+    ""
+}
+
+/// What `orbita check` found.
+pub struct Checked { pub problems: Vec<Failure>, pub components: u64, pub typescript: bool }
+
+/// Reads every component and has TypeScript check them all.
+pub fn check_site(root: str) -> Checked needs { std.sys.Fs, std.sys.Process } fails { Failure } {
+    let site = read_config(root, false)?
+    let all = make_types(site.clone())?
+    let out = Checked { problems: [], components: 0, typescript: false }
+    let files: Vec<str> = []
+    list_files(under(root, "src"), "src/", false, mut files)
+    let vm = Vm.new(site.clone())
+    for f in files {
+        if ext_of(f) != "ao" && ext_of(f) != "astro" { continue }
+        out.components += 1
+        let r: Result<u32, Fault> = try { vm.load(f, 0)? }
+        let .Err(problem) = r else { continue }
+        let e = vm.failure(problem)
+        // Whatever imports a broken file reports the same mistake.
+        let text = std.text.show(e)
+        if !out.problems.any({ x => std.text.show(x) == text }) { out.problems.push(move e) }
+        vm = Vm.new(site.clone())
+    }
+    if out.problems.len() > 0 { return out }
+    let tsc = find_typescript(root)
+    if tsc == "" { return out }
+    out.typescript = true
+    let c = std.sys.command("node")
+    let own = std.sys.Fs.exists(under(root, "tsconfig.json")) catch { std.sys.IoError { .. } => false }
+    write_changed(under(root, "$OWN_DIR/check.json"), check_settings_of(own)) catch { Fault { msg, .. } => fail Failure { msg, place: .None } }
+    c.args = [tsc, "--project", "$OWN_DIR/check.json", "--noEmit", "--pretty", "false"]
+    c.cwd = root.clone()
+    let ran = std.sys.run_bytes(c, 64_000_000) catch { std.sys.IoError { .. } => fail Failure { msg: "cannot start `node`, which TypeScript needs", place: .None } }
+    let said = std.text.from_utf8_lossy(ran.stdout)
+    out.problems = read_complaints(said, all, root)
+    // Something else went wrong, such as a setting TypeScript does not know.
+    if out.problems.len() == 0 && !said.contains("TS1108") && (said.trim() != "" || ran.stderr.len() > 0) {
+        fail Failure { msg: "TypeScript stopped: ${said.trim()}${std.text.from_utf8_lossy(ran.stderr).trim()}", place: .None }
+    }
+    out
+}

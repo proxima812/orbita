@@ -1,0 +1,247 @@
+/// What the entries of a collection hold. A schema in the settings is checked on every build;
+/// without one the fields are read off the entries themselves, for the editor only.
+namespace orbita
+
+/// One field: its kind is `string`, `number`, `boolean`, `date`, `any`, `choice`, `list` or `group`.
+pub struct Field {
+    pub name: str
+    pub kind: str
+    pub optional: bool = false
+    /// The texts a `choice` allows.
+    pub choices: Vec<str> = []
+    /// The fields of a `group`, or the one kind of item of a `list`.
+    pub inner: Vec<Field> = []
+}
+
+/// Reads `{ title: "string", "tags?": "string[]", level: ["easy", "hard"], author: { .. } }`.
+pub fn Vm.fields_of(mut vm: Vm, v: Value, at: str) -> Vec<Field> fails { Fault } {
+    let out: Vec<Field> = []
+    let .Obj(id) = v else { fail fault("`$at` must be an object with the fields of the collection", 0) }
+    if !(vm.kind(v) is .Some(.Plain)) { fail fault("`$at` must be an object with the fields of the collection", 0) }
+    for i in 0..vm.objs[id.to_u64()].keys.len() {
+        let key = vm.a.text(vm.objs[id.to_u64()].keys[i]).to_owned()
+        let name = std.text.strip_suffix(key, "?") ?? key.clone()
+        let f = vm.field_of(vm.objs[id.to_u64()].items[i], name, "$at.$name")?
+        f.optional = key.ends_with("?")
+        out.push(move f)
+    }
+    out
+}
+
+fn Vm.field_of(mut vm: Vm, v: Value, name: str, at: str) -> Field fails { Fault } {
+    if v is .Str(_) {
+        let text = vm.text_of(v)
+        if text.ends_with("[]") {
+            let item = vm.str(text[0..text.len() - 2].clone())
+            return Field { name: name.clone(), kind: "list", inner: [vm.field_of(item, "", at)?] }
+        }
+        for k in ["string", "number", "boolean", "date", "any"] { if text == k { return Field { name: name.clone(), kind: text } } }
+        fail fault("`$at` cannot be `$text`; fields are `string`, `number`, `boolean`, `date` or `any`, with `[]` for a list", 0)
+    }
+    if vm.is_array(v) {
+        let items = vm.items(v)
+        // `[{ .. }]` is a list of objects, and `["a", "b"]` one of these texts.
+        if items.len() == 1 && vm.kind(items[0]) is .Some(.Plain) {
+            return Field { name: name.clone(), kind: "list", inner: [Field { name: "", kind: "group", inner: vm.fields_of(items[0], at)? }] }
+        }
+        if items.len() > 0 && vm.all_plain(v, true) { return Field { name: name.clone(), kind: "choice", choices: vm.texts(v) } }
+        fail fault("`$at` must be a list of the texts that are allowed, or `[{ .. }]` for a list of objects", 0)
+    }
+    Field { name: name.clone(), kind: "group", inner: vm.fields_of(v, at)? }
+}
+
+/// Checks every entry of the collections that have a schema.
+pub fn Vm.check_entries(mut vm: Vm) fails { Fault } {
+    for s in vm.site.collections.clone() {
+        for i in 0..vm.entries.len() {
+            if vm.entries[i].collection != s.0 { continue }
+            let path = vm.entries[i].path.clone()
+            vm.check_fields(vm.entries[i].data, s.1, "", path)?
+        }
+    }
+}
+
+fn Vm.check_fields(mut vm: Vm, data: Value, fields: Vec<Field>, at: str, path: str) fails { Fault } {
+    for f in fields {
+        let name = "$at${f.name}"
+        let v = vm.prop(data, f.name)
+        if is_nullish(v) {
+            if f.optional { continue }
+            fail fault("$path needs `$name`, ${field_spoken(f)}", vm.key_place(path, ""))
+        }
+        // Data files have no dates of their own.
+        if f.kind == "date" && v is .Str(_) && is_plain_date(vm.text_of(v)) {
+            let d = vm.new_obj(.Date(parse_date_text(vm.text_of(v))), [], [])
+            vm.put_str(data, f.name, d)
+            continue
+        }
+        vm.check_field(v, f, name, path)?
+    }
+    let .Obj(id) = data else { return }
+    for k in vm.objs[id.to_u64()].keys.clone() {
+        let key = vm.a.text(k).to_owned()
+        let known = false
+        let names: Vec<str> = []
+        for f in fields {
+            if f.name == key { known = true }
+            names.push(f.name.clone())
+        }
+        if !known { fail fault("$path has `$at$key`, which is not in the schema of its collection${nearest(key, names)}", vm.key_place(path, key)) }
+    }
+}
+
+fn Vm.check_field(mut vm: Vm, v: Value, f: Field, name: str, path: str) fails { Fault } {
+    let fits = match f.kind {
+        "string" => v is .Str(_)
+        "number" => v is .Num(_)
+        "boolean" => v is .Bool(_)
+        "date" => if vm.kind(v) is .Some(.Date(ms)) { !ms.is_nan() } else { false }
+        "choice" => v is .Str(_) && f.choices.contains(vm.text_of(v))
+        "list" => vm.is_array(v)
+        "group" => vm.kind(v) is .Some(.Plain)
+        _ => true
+    }
+    if !fits {
+        let got = if v is .Str(_) { "`${vm.text_of(v)}`" } else if vm.kind(v) is .Some(.Date(_)) { "a date" } else { vm.spoken_value(v) }
+        let hint = if f.kind == "string" && !(v is .Obj(_)) { "; put it in quotes" } else { "" }
+        fail fault("`$name` in $path must be ${field_spoken(f)}, not $got$hint", vm.key_place(path, name))
+    }
+    if f.kind == "list" {
+        let n: u64 = 0
+        for item in vm.items(v) {
+            n += 1
+            vm.check_field(item, f.inner[0], "$name[$n]", path)?
+        }
+    }
+    if f.kind == "group" { vm.check_fields(v, f.inner, if name == "" { "" } else { "$name." }, path)? }
+}
+
+fn field_spoken(f: Field) -> str {
+    match f.kind {
+        "string" => "text"
+        "number" => "a number"
+        "boolean" => "true or false"
+        "date" => "a date such as 2026-01-31"
+        "choice" => "one of ${std.text.join(f.choices, ", ")}"
+        "list" => "a list"
+        "group" => "an object"
+        _ => "any value"
+    }
+}
+
+/// Where a key stands in a file, or the beginning of the file.
+fn Vm.key_place(vm: Vm, path: str, name: str) -> u32 {
+    let first = name.split(".")[0].clone()
+    first = first[0..(find_text(first, "[", 0) ?? first.len())].clone()
+    for s in vm.a.sources {
+        if s.path != path { continue }
+        if first == "" { return s.base }
+        for mark in ["\n$first:", "\"$first\""] {
+            if find_text(s.text, mark, 0) is .Some(i) { return s.base + (i + 1).to_u32() }
+        }
+        return s.base
+    }
+    0
+}
+
+/// `; did you mean ..` for a name that is almost one of `names`, or empty.
+fn nearest(name: str, names: Vec<str>) -> str {
+    let best = ""
+    let least: u64 = 3
+    for n in names {
+        let d = edits(std.text.ascii_lower_str(name), std.text.ascii_lower_str(n))
+        if d < least {
+            best = n.clone()
+            least = d
+        }
+    }
+    if best == "" { "" } else { "; did you mean `$best`?" }
+}
+
+/// The fields that the entries of a collection have, when nobody wrote a schema.
+pub fn Vm.seen_fields(mut vm: Vm, collection: str) -> Vec<Field> {
+    let all: Vec<Value> = []
+    for e in vm.entries { if e.collection == collection { all.push(e.data) } }
+    vm.fields_seen(all)
+}
+
+fn Vm.fields_seen(mut vm: Vm, all: Vec<Value>) -> Vec<Field> {
+    let names: Vec<str> = []
+    for v in all {
+        let .Obj(id) = v else { continue }
+        for k in vm.objs[id.to_u64()].keys {
+            let name = vm.a.text(k).to_owned()
+            if !names.contains(name) { names.push(name) }
+        }
+    }
+    let out: Vec<Field> = []
+    for n in names {
+        let values: Vec<Value> = []
+        for v in all {
+            let x = vm.prop(v, n)
+            if !is_nullish(x) { values.push(x) }
+        }
+        let f = vm.field_seen(values, n)
+        f.optional = values.len() < all.len()
+        out.push(move f)
+    }
+    out
+}
+
+/// What a field is, judged by all its values: `any` when they differ.
+fn Vm.field_seen(mut vm: Vm, values: Vec<Value>, name: str) -> Field {
+    let kind = ""
+    for v in values {
+        let k = match v {
+            .Str(_) => "string"
+            .Num(_) => "number"
+            .Bool(_) => "boolean"
+            _ => if vm.kind(v) is .Some(.Date(_)) { "date" } else if vm.is_array(v) { "list" } else { "group" }
+        }
+        if kind != "" && kind != k { return Field { name: name.clone(), kind: "any" } }
+        kind = k
+    }
+    if kind == "" { kind = "any" }
+    let inner: Vec<Field> = []
+    if kind == "group" { inner = vm.fields_seen(values) }
+    if kind == "list" {
+        let items: Vec<Value> = []
+        for v in values { for x in vm.items(v) { if !is_nullish(x) { items.push(x) } } }
+        inner.push(vm.field_seen(items, ""))
+    }
+    Field { name: name.clone(), kind, inner }
+}
+
+/// A field as TypeScript, such as `{ title: string; tags?: string[] }`.
+pub fn field_type(f: Field) -> str {
+    match f.kind {
+        "date" => "Date"
+        "choice" => {
+            let all: Vec<str> = []
+            for c in f.choices { all.push(quote_json(c)) }
+            std.text.join(all, " | ")
+        }
+        "list" => {
+            let item = field_type(f.inner[0])
+            if item.contains(" | ") && !item.starts_with("{") { "($item)[]" } else { "$item[]" }
+        }
+        "group" => fields_type(f.inner)
+        k => k.clone()
+    }
+}
+
+/// A name as it is written in an object of TypeScript.
+fn key_text(name: str) -> str { if is_plain_word(name) { name.clone() } else { quote_json(name) } }
+
+fn is_plain_word(name: str) -> bool {
+    if name == "" || !is_word_start(name.byte(0)) { return false }
+    for i in 0..name.len() { if !is_word_byte(name.byte(i)) { return false } }
+    true
+}
+
+pub fn fields_type(fields: Vec<Field>) -> str {
+    if fields.len() == 0 { return "{}" }
+    let parts: Vec<str> = []
+    for f in fields { parts.push("${key_text(f.name)}${if f.optional { "?" } else { "" }}: ${field_type(f)}") }
+    "{ ${std.text.join(parts, "; ")} }"
+}

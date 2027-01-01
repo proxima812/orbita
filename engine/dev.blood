@@ -30,7 +30,16 @@ pub layer Preview(move root: str, move packer: str): http.App needs { std.sys.Fs
 
     fn handle(mut req: http.Request) -> http.Response {
         let path = percent_decode(std.text.from_utf8_lossy(req.path()))
-        if path == VERSION_PATH { return no_store(http.Response.text(200, site_version(root))) }
+        if path == VERSION_PATH {
+            let now = site_version(root)
+            // Editors learn about a change as soon as it is saved.
+            let seen = under(root, "$OWN_DIR/version")
+            if (std.sys.Fs.read_text(seen) catch { _ => "" }) != now {
+                refresh_types(root)
+                std.sys.Fs.write(seen, std.bytes.of_str(now)) catch { std.sys.IoError { .. } => () }
+            }
+            return no_store(http.Response.text(200, now))
+        }
         let started = std.time.Timer.start()
         let log: Vec<str> = []
         let r: Result<Answer, Failure> = try {

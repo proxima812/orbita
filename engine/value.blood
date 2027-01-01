@@ -200,6 +200,8 @@ pub struct Config {
     pub redirects: Vec<(str, str)> = []
     /// Names that imports may begin with, and the folders they stand for.
     pub alias: Vec<(str, str)> = []
+    /// Whether every folder in `src/` has a name of its own, such as `@layouts`.
+    pub folder_alias: bool = true
     /// Additions to `import.meta.env`, with their values as JSON.
     pub env: Vec<(str, str)> = []
     pub port: u16 = 4321
@@ -221,6 +223,8 @@ pub struct Config {
     pub inline_js: u64 = 4096
     pub lang: str = ""
     pub seo: SeoSettings = SeoSettings {}
+    /// Collections that have a schema, with their fields.
+    pub collections: Vec<(str, Vec<Field>)> = []
     /// Serving a preview rather than building.
     pub dev: bool = false
 }

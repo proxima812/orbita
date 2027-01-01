@@ -1,6 +1,6 @@
 ---
 // Every orbital an electron can sit in, a row a shell. An arrow is an electron.
-import { electrons, letters, room } from "../lib/elements";
+import { electrons, letters, room } from "@lib/elements";
 
 const filled = electrons(Astro.props.element);
 const last = Math.max(...filled.map((s) => s.shell));

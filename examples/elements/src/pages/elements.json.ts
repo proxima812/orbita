@@ -1,4 +1,4 @@
-import { electrons, elements, place } from "../lib/elements";
+import { electrons, elements, place } from "@lib/elements";
 
 export function GET() {
   const all = elements.map((e) => {

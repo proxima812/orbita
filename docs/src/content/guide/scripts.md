@@ -8,7 +8,7 @@ Pages carry no script unless you add one. A plain `<script>` in a component beco
 ```astro
 <button class="copy">Copy the address</button>
 <script>
-  import { toast } from "../lib/toast";
+  import { toast } from "@lib/toast";
 
   for (const button of document.querySelectorAll<HTMLButtonElement>(".copy")) {
     button.addEventListener("click", async () => {
@@ -51,7 +51,7 @@ What you write inside the element is what people see until the module arrives, a
 | `client:visible` | When the element scrolls into view |
 | `client:media="(min-width: 60rem)"` | When the media query matches |
 
-`client:module` takes a path next to the component, one that begins with `@/` (the `src` folder) or with an alias of your own, or the name of a package. A path that begins with `/` is a file of the finished site, for scripts in `public/` that you want to leave alone.
+`client:module` takes a path next to the component, one that begins with a [short name](../config/#short-names-for-imports) such as `@islands/`, or the name of a package. A path that begins with `/` is a file of the finished site, for scripts in `public/` that you want to leave alone.
 
 ## Bundling
 

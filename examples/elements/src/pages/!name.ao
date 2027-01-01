@@ -1,8 +1,8 @@
 ---
-import Page from "../layouts/Page.ao";
-import Orbitals from "../components/Orbitals.ao";
-import Shells from "../components/Shells.ao";
-import { elements, link, pageOf, place } from "../lib/elements";
+import Page from "@layouts/Page.ao";
+import Orbitals from "@components/Orbitals.ao";
+import Shells from "@components/Shells.ao";
+import { elements, link, pageOf, place } from "@lib/elements";
 
 export function getStaticPaths() {
   return elements.map((element, i) => ({
@@ -13,13 +13,13 @@ export function getStaticPaths() {
 
 const { element: e, before, after } = Astro.props;
 const { block, period, group } = place(e);
-const celsius = (kelvin) => kelvin === null ? "Not known" : `${Math.round(kelvin - 273.15).toLocaleString("en-US").replace("-", "−")} °C`;
+const celsius = (kelvin: number | null) => kelvin === null ? "Not known" : `${Math.round(kelvin - 273.15).toLocaleString("en-US").replace("-", "−")} °C`;
 // Gases are listed by the liter, so that their numbers can be read.
 const density = e.density === null ? "Not known" : e.density < 0.05 ? `${Number((e.density * 1000).toPrecision(3))} g per liter` : `${e.density} g per cm³`;
 const facts = [
   ["Atomic mass", e.stable ? String(e.mass) : `${e.mass}, for one long-lived isotope`],
   ["At room temperature", e.state[0].toUpperCase() + e.state.slice(1) + (e.number > 109 ? ", as far as anyone can predict" : "")],
-  [e.melts > e.boils && e.boils ? "Melts, under pressure" : "Melts", celsius(e.melts)],
+  [e.melts && e.boils && e.melts > e.boils ? "Melts, under pressure" : "Melts", celsius(e.melts)],
   ["Boils", celsius(e.boils)],
   ["Density", density],
   ["Known since", e.year ?? "Ancient times"],

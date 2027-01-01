@@ -81,6 +81,8 @@ fn is_name_byte(c: u8) -> bool { is_word_byte(c) || c == '-' || c == '.' || c ==
 
 fn is_component_name(tag: str) -> bool { tag != "" && (std.text.is_ascii_upper(tag.byte(0)) || tag.contains(".")) }
 
+fn Parser.mark(mut p: Parser, from: u64, to: u64, with: str) { p.marks.push(Mark { from, to, with: with.clone() }) }
+
 fn Parser.push_raw(mut p: Parser, mut out: Vec<u32>, from: u64, to: u64) {
     if to <= from { return }
     let id = p.a.store(p.slice(from, to))
@@ -106,13 +108,18 @@ pub fn Parser.children(mut p: Parser, close: str, open: u64) -> Ids fails { Faul
             out.push(p.hole()?)
             from = p.pos
         } else if c != '<' {
+            if c == '>' { p.mark(p.pos, p.pos + 1, "&gt;") }
+            if c == '}' { p.mark(p.pos, p.pos + 1, "&#125;") }
             p.pos += 1
         } else if p.looking_at(p.pos, "<!--") {
             let end = p.find("-->", p.pos)?
+            p.mark(p.pos, end + 3, "")
             p.pos = end + 3
         } else if p.at(p.pos + 1) == '!' {
             // `<!DOCTYPE html>`
-            p.pos = p.find(">", p.pos)? + 1
+            let end = p.find(">", p.pos)? + 1
+            p.mark(p.pos, end, "")
+            p.pos = end
         } else if p.at(p.pos + 1) == '/' {
             p.push_raw(mut out, from, p.pos)
             let at = p.pos
@@ -129,6 +136,7 @@ pub fn Parser.children(mut p: Parser, close: str, open: u64) -> Ids fails { Faul
             out.push(p.element()?)
             from = p.pos
         } else {
+            p.mark(p.pos, p.pos + 1, "&lt;")
             p.pos += 1
         }
     }
@@ -161,7 +169,9 @@ fn Parser.hole(mut p: Parser) -> u32 fails { Fault } {
     }
     // `{<!-- a comment -->}` holds nothing either.
     if p.looking_at(p.tok.at, "<!--") {
-        p.pos = p.find("-->", p.tok.at)? + 3
+        let end = p.find("-->", p.tok.at)? + 3
+        p.mark(p.tok.at, end, "")
+        p.pos = end
         p.advance()?
         if p.is("}") {
             p.pos = p.tok.end
@@ -195,6 +205,7 @@ pub fn Parser.element(mut p: Parser) -> u32 fails { Fault } {
         let c = p.at(p.pos)
         if p.pos >= p.src.len() { fail p.error("`<$tag` is never closed", open) }
         if c == '>' {
+            if is_void_tag(tag) { p.mark(p.pos, p.pos, "/") }
             p.pos += 1
             break
         }
@@ -215,6 +226,7 @@ pub fn Parser.element(mut p: Parser) -> u32 fails { Fault } {
     let list = p.a.list(attrs)
     let kids = Ids { at: 0, n: 0 }
     if !closed && !is_void_tag(tag) {
+        if tag == "script" && attrs.len() == 0 { p.scripts.push((p.pos, p.find("</script", p.pos)?)) }
         kids = if raw { p.raw_children(tag, open)? } else { p.children(tag, open)? }
     }
     if is_component_name(tag) && tag != "Fragment" {
@@ -255,6 +267,7 @@ fn Parser.raw_children(mut p: Parser, tag: str, open: u64) -> Ids fails { Fault 
     let close = "</$tag"
     let end = p.find(close, from) catch { Fault { .. } => fail p.error("`<$tag>` is never closed", open) }
     p.pos = p.find(">", end)? + 1
+    p.mark(from, end, "")
     let out: Vec<u32> = []
     p.push_raw(mut out, from, end)
     p.a.list(out)
@@ -278,12 +291,14 @@ fn Parser.attribute(mut p: Parser) -> u32 fails { Fault } {
         let name = p.take_word()?
         if !p.is("}") { fail p.error("expected `}` but found ${p.shown()}", p.tok.at) }
         p.pos = p.tok.end
+        p.mark(at, at, "${p.a.text(name)}=")
         let e = p.push(.Ident(name), pos)
         return p.push(.AttrExpr(name, e), pos)
     }
     while is_attr_byte(p.at(p.pos)) { p.pos += 1 }
     if p.pos == at { fail p.error("this is not a valid attribute", at) }
     let name = p.a.intern(p.slice(at, p.pos))
+    if plain_attribute(p.a.text(name)) is .Some(other) { p.mark(at, p.pos, other) }
     if p.at(p.pos) != '=' { return p.push(.AttrBare(name), pos) }
     p.pos += 1
     let c = p.at(p.pos)
@@ -309,12 +324,34 @@ fn Parser.attribute(mut p: Parser) -> u32 fails { Fault } {
         // `template` reads one token too many; find where the literal really ended.
         let e = p.template()?
         p.pos = p.template_end(start)?
+        p.mark(start, start, "{")
+        p.mark(p.pos, p.pos, "}")
         return p.push(.AttrExpr(name, e), pos)
     }
     let from = p.pos
     while is_attr_byte(p.at(p.pos)) || p.at(p.pos) == '/' && p.at(p.pos + 1) != '>' { p.pos += 1 }
+    p.mark(from, from, "\"")
+    p.mark(p.pos, p.pos, "\"")
     let v = p.a.intern(p.slice(from, p.pos))
     p.push(.AttrStr(name, v), pos)
+}
+
+/// A name that TypeScript accepts for an attribute such as `@click` or `x-on:click.prevent`, or
+/// nothing when the attribute has one already.
+fn plain_attribute(name: str) -> Option<str> {
+    let colons: u64 = 0
+    let odd = name == "" || !is_word_start(name.byte(0))
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == ':' { colons += 1 } else if c != '-' && !is_word_byte(c) { odd = true }
+    }
+    if !odd && colons < 2 && !name.ends_with(":") { return .None }
+    let out = "data-"
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        out.push_byte(if is_word_byte(c) && c < 128 { c } else { '-' })
+    }
+    .Some(out)
 }
 
 /// The byte just after the template literal that opens at `start`.

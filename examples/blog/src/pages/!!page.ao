@@ -1,7 +1,7 @@
 ---
-import Base from "../layouts/Base.ao";
-import Ride from "../components/Ride.ao";
-import { about, allRides, climb, count } from "../lib/site";
+import Base from "@layouts/Base.ao";
+import Ride from "@components/Ride.ao";
+import { about, allRides, climb, count } from "@lib/site";
 
 export async function getStaticPaths({ paginate }) {
   const rides = await allRides();

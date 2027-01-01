@@ -43,9 +43,9 @@ fn Vm.script_key(mut vm: Vm, file: str, code: str, from: str) -> str {
 pub fn Vm.island_module(mut vm: Vm, spec: str, from: str, pos: u32) -> str fails { Fault } {
     if spec.starts_with("/") || spec.contains("://") { return spec.clone() }
     if !vm.site.pack { fail fault("`client:module=\"$spec\"` $WITHOUT", pos) }
-    let near = spec.starts_with("./") || spec.starts_with("../") || spec.starts_with("@/") || spec.starts_with("~/") || vm.aliased(spec) is .Some(_)
+    let near = spec.starts_with("./") || spec.starts_with("../") || vm.aliased(spec) is .Some(_)
     if near {
-        let path = if spec.starts_with(".") { "${dir_of(from)}/$spec" } else if vm.aliased(spec) is .Some(p) { p } else { "src/${spec[2..spec.len()]}" }
+        let path = if spec.starts_with(".") { "${dir_of(from)}/$spec" } else { vm.aliased(spec) ?? spec.clone() }
         // The same file under two spellings is still one script.
         return vm.script_key(clean_path(path) ?? fail fault("`$spec` points outside the project", pos), "", "")
     }
@@ -114,10 +114,6 @@ pub fn Vm.pack_request(mut vm: Vm, dir: str, pages: Vec<str>, styles: Vec<str>) 
     vm.put_str(o, "inline", .Num(c.inline_js.to_f64()))
     vm.put_str(o, "env", vm.env)
     let alias = vm.plain()
-    for a in [("@", "src"), ("~", "src")] {
-        let v = vm.str(a.1.clone())
-        vm.put_str(alias, a.0, v)
-    }
     for a in c.alias {
         let v = vm.str(a.1.clone())
         vm.put_str(alias, a.0, v)

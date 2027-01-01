@@ -15,19 +15,21 @@ function dice(text: string): () => number {
   };
 }
 
+type Point = [x: number, y: number];
+
 /** A lumpy closed shape around the middle, smooth through every corner. */
 function lump(roll: () => number, size: number): string {
   const n = 7;
   const flat = 0.6 + roll() * 0.4;
   const turn = roll() * Math.PI;
-  const points = Array.from({ length: n }, (_, i) => {
+  const points = Array.from({ length: n }, (_, i): Point => {
     const a = (i / n) * Math.PI * 2;
     const r = size * (0.75 + roll() * 0.5);
     const [x, y] = [Math.cos(a) * r, Math.sin(a) * r * flat];
     return [x * Math.cos(turn) - y * Math.sin(turn), x * Math.sin(turn) + y * Math.cos(turn)];
   });
-  const mid = ([a, b], [c, d]) => [(a + c) / 2, (b + d) / 2];
-  const show = (p: number[]) => p.map((v) => v.toFixed(1)).join(" ");
+  const mid = ([a, b]: Point, [c, d]: Point): Point => [(a + c) / 2, (b + d) / 2];
+  const show = (p: Point) => p.map((v) => v.toFixed(1)).join(" ");
   const start = mid(points[n - 1], points[0]);
   return `M${show(start)}${points.map((p, i) => `Q${show(p)} ${show(mid(p, points[(i + 1) % n]))}`).join("")}Z`;
 }

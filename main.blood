@@ -1,4 +1,4 @@
-/// The command line: `orbita new`, `orbita dev` and `orbita build`.
+/// The command line: `orbita new`, `orbita dev`, `orbita build` and `orbita check`.
 namespace orbita
 
 const HELP: str = "orbita $VERSION - a static site engine written in Blood
@@ -8,6 +8,8 @@ Usage:
   orbita new <folder>        Create a small site to start from
   orbita dev [folder]        Preview the site and reload it on every change
   orbita build [folder]      Write the finished site to dist/
+  orbita check [folder]      Look for mistakes in every component, without building
+  orbita types [folder]      Write the types that editors read, which the others do as well
 
 Options:
   --port <number>            Port for `dev` (4321, or `server.port` of the settings)
@@ -50,6 +52,7 @@ fn run_build(folder: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio
     let started = std.time.Timer.start()
     let r: Result<Report, Failure> = try {
         let site = read_config(folder, false)?
+        refresh_types(folder)
         let packer = find_packer()
         site.pack = packer != ""
         if site.target.len() == 0 { for t in TARGET { site.target.push(t.clone()) } }
@@ -94,6 +97,7 @@ fn run_dev(folder: str, asked: u16) -> u8 needs { std.sys.Fs, std.sys.Clock, std
         return 1
     }
     say("orbita $VERSION\n\n  http://localhost:$port\n\nPress Ctrl+C to stop.\n")
+    refresh_types(folder)
     provide { Preview(folder.clone(), find_packer()) } {
         http.serve(port) catch {
             std.sys.IoError { .. } => {
@@ -106,6 +110,41 @@ fn run_dev(folder: str, asked: u16) -> u8 needs { std.sys.Fs, std.sys.Clock, std
     0
 }
 
+fn run_check(folder: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    let started = std.time.Timer.start()
+    let r: Result<Checked, Failure> = try { check_site(folder)? }
+    match move r {
+        .Ok(c) => {
+            for p in c.problems { say("error: ${std.text.show(p)}\n") }
+            let n = c.problems.len()
+            say("${c.components} components, ${if n == 0 { "no mistakes" } else if n == 1 { "1 mistake" } else { "$n mistakes" }}, in ${started.elapsed_ms()} ms")
+            if n == 0 && !c.typescript { say("\nTypes were not checked, because TypeScript is not installed here. It needs Node.js and one command:\n  npm install --save-dev typescript") }
+            if n == 0 { 0 } else { 1 }
+        }
+        .Err(e) => {
+            say("error: ${std.text.show(e)}")
+            1
+        }
+    }
+}
+
+fn run_types(folder: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let r: Result<Vec<Typed>, Failure> = try { make_types(read_config(folder, false)?)? }
+    match move r {
+        .Ok(_) => { say("The types are in $folder/$OWN_DIR"); 0 }
+        .Err(e) => {
+            say("error: ${std.text.show(e)}")
+            1
+        }
+    }
+}
+
+/// Types are a help for editors, so a site that cannot have them is still built and shown.
+fn refresh_types(root: str) needs { std.sys.Fs } {
+    let r: Result<Vec<Typed>, Failure> = try { make_types(read_config(root, true)?)? }
+    if r is .Err(_) { () }
+}
+
 fn run_new(folder: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let made = write_starter(folder) catch {
         Failure { msg, .. } => {
@@ -113,6 +152,7 @@ fn run_new(folder: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             return 1
         }
     }
+    refresh_types(folder)
     for f in made { say("  $folder/$f") }
     say("\nNext:\n  orbita dev $folder")
     0
@@ -131,6 +171,8 @@ pub fn main() -> u8 {
             "new" => run_new(a.folder)
             "dev" => run_dev(a.folder, a.port)
             "build" => run_build(a.folder)
+            "check" => run_check(a.folder)
+            "types" => run_types(a.folder)
             other => {
                 say("error: unknown command `$other`\n\n$HELP")
                 2

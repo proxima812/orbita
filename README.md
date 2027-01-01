@@ -13,7 +13,7 @@ A component is an `.ao` file. Files named `.astro` work too.
 ```astro
 ---
 import { getCollection } from "astro:content";
-import Base from "../layouts/Base.ao";
+import Base from "@layouts/Base.ao";
 
 const posts = await getCollection("blog", ({ data }) => !data.draft);
 ---
@@ -46,6 +46,7 @@ blood build orbita.main --release -o orbita    # orbita.exe on Windows
 ./orbita new my-site
 ./orbita dev my-site                 # http://localhost:4321
 ./orbita build my-site               # writes my-site/dist
+./orbita check my-site               # looks for mistakes, needs TypeScript for types
 ```
 
 The documentation in [`docs/`](docs/src/content/guide) is itself an Orbita site. Run `./orbita dev docs` to read it in the browser.
@@ -65,6 +66,9 @@ Each one is a folder you can copy and change: `./orbita dev examples/gym`.
 - **Content collections** from Markdown, YAML and JSON, with highlighted code
 - **Islands**: a module that loads at once, when idle, when visible or on a media query
 - **Scripts in TypeScript**, bundled with files of your project and packages from npm, by [Rolldown](https://rolldown.rs)
+- **Types everywhere**: hints in the editor for props, settings and the fields of your content, and `orbita check` for the whole site
+- **Checked content**: say what a collection holds in a line per field, and a mistake stops the build
+- **Short imports**: `@layouts/Base.ao` from anywhere, with names of your own if you like
 - **Small files**: scripts, styles and pages are minified, and newer CSS is rewritten for older browsers
 - **Preview** that reloads the browser and shows mistakes with the file, the line and the code around it
 - **Search engines and assistants**: titles, descriptions, sharing tags, structured data, a sitemap, `robots.txt` and `llms.txt` without asking
@@ -86,6 +90,7 @@ Component scripts run in a small interpreter for a subset of JavaScript that als
 | `engine/content.blood`, `markdown.blood` | Collections, frontmatter, Markdown and code colours |
 | `engine/seo.blood` | What pages tell search engines, link previews and assistants |
 | `engine/load.blood`, `settings.blood` | Find and link imports, read and check the settings |
+| `engine/schema.blood`, `types.blood`, `typings.blood` | What collections hold, types for editors, `orbita check` |
 | `engine/pack.blood` | Collect scripts for the bundler and hand the site to it |
 | `engine/site.blood`, `dev.blood`, `main.blood` | Routes, the build, the preview server, the command line |
 
@@ -101,6 +106,9 @@ blood lint
 
 cd packer && cargo build --release   # the bundler; copy orbita-pack next to orbita
 node tests/bundling.mjs ./orbita     # both together, on a real site
+
+npm install --no-save typescript
+node tests/types.mjs ./orbita        # the types, with a real TypeScript
 ```
 
 Tests in `tests/` build whole small sites in memory and compare the output. Another 834 expressions are compared with what Node.js answers: add one to `tests/conformance/cases.mjs` and run `node tests/conformance/generate.mjs`.
