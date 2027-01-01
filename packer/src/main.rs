@@ -107,11 +107,30 @@ fn short_hash(bytes: &[u8]) -> String {
     out
 }
 
+/// What went wrong, and where if that is known.
+#[derive(Default)]
+pub struct Problem {
+    pub message: String,
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+impl From<String> for Problem {
+    fn from(message: String) -> Self {
+        Problem { message, ..Default::default() }
+    }
+}
+
 /// What the engine hears back.
 #[derive(Serialize, Default)]
 struct Report {
     ok: bool,
     error: String,
+    /// The place of the error in the project, when it has one.
+    file: String,
+    line: usize,
+    column: usize,
     warnings: Vec<String>,
     /// Scripts written as files, and their size together.
     scripts: usize,
@@ -121,14 +140,18 @@ struct Report {
 fn main() {
     let report = match std::env::args().nth(1).as_deref() {
         Some("--version") => return println!("orbita-pack {}", env!("CARGO_PKG_VERSION")),
-        Some(path) => run(Path::new(path)).unwrap_or_else(|error| Report { error, ..Default::default() }),
+        Some(path) => run(Path::new(path)).unwrap_or_else(failed),
         None => Report { error: "orbita-pack is started by `orbita build`".into(), ..Default::default() },
     };
     println!("{}", serde_json::to_string(&report).expect("a report is plain data"));
     std::process::exit(if report.ok { 0 } else { 1 });
 }
 
-fn run(path: &Path) -> Result<Report, String> {
+fn failed(p: Problem) -> Report {
+    Report { error: p.message, file: p.file, line: p.line, column: p.column, ..Default::default() }
+}
+
+fn run(path: &Path) -> Result<Report, Problem> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read the request: {e}"))?;
     let mut request: Request = serde_json::from_str(&text).map_err(|e| format!("the request is not understood: {e}"))?;
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -153,7 +176,7 @@ fn run(path: &Path) -> Result<Report, String> {
     }
     warnings.sort();
     warnings.dedup();
-    Ok(Report { ok: true, error: String::new(), warnings, scripts, script_bytes })
+    Ok(Report { ok: true, warnings, scripts, script_bytes, ..Default::default() })
 }
 
 fn change(request: &Request, file: &str, edit: impl FnOnce(&str) -> String) -> Result<(), String> {

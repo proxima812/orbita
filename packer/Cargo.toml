@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 rolldown = "1.6.0"
 rolldown_common = "1.6.0"
+rolldown_error = "1.6.0"
 lightningcss = { version = "1.0.0-alpha.72", default-features = false, features = ["browserslist"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 serde = { version = "1", features = ["derive"] }

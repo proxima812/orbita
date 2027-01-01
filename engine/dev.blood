@@ -43,7 +43,7 @@ pub layer Preview(move root: str, move packer: str): http.App needs { std.sys.Fs
             site.for_preview()
             site.pack = packer != ""
             match preview(move site, url, RELOAD_JS, mut log)? {
-                .Unpacked(page, file, p) => .Page(bundled(packer, page, file, p, mut log)?)
+                .Unpacked(page, file, p) => .Page(bundled(packer, root, page, file, p, mut log)?)
                 other => other
             }
         }
@@ -68,14 +68,14 @@ pub layer Preview(move root: str, move packer: str): http.App needs { std.sys.Fs
 }
 
 /// The page with its scripts bundled.
-fn bundled(packer: str, page: str, file: str, p: Packing, mut log: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fails { Failure } {
+fn bundled(packer: str, root: str, page: str, file: str, p: Packing, mut log: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fails { Failure } {
     let path = "${p.dir}/$file"
     let wrote: Result<(), std.sys.IoError> = try {
         std.sys.Fs.make_dir_all(p.dir)?
         std.sys.Fs.write(path, std.bytes.of_str(page))?
     }
     if wrote is .Err(_) { fail Failure { msg: "cannot write into `${p.dir}`", place: .None } }
-    let done = pack(packer, p)?
+    let done = pack(packer, root, p)?
     for w in done.warnings { log.push(w.clone()) }
     std.sys.Fs.read_text(path) catch { _ => fail Failure { msg: "cannot read `$path`", place: .None } }
 }

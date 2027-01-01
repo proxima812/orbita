@@ -94,7 +94,9 @@ pub fn shrink(source: &str, file: &str, request: &Request, warnings: &mut Vec<St
             }
             continue;
         }
-        let end = rest[1..].find('<').map_or(rest.len(), |i| i + 1);
+        // A `<` that begins no tag is text as well, so the search starts behind it.
+        let first = rest.chars().next().map_or(1, char::len_utf8);
+        let end = rest[first..].find('<').map_or(rest.len(), |i| i + first);
         let text = &rest[..end];
         rest = &rest[end..];
         if !html {

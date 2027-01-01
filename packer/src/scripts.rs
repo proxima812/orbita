@@ -1,6 +1,6 @@
 //! Scripts: everything the pages load, bundled by Rolldown.
 
-use crate::{Entry, Request, css};
+use crate::{Entry, Problem, Request, css};
 use rolldown::plugin::{
     HookLoadArgs, HookLoadOutput, HookLoadReturn, HookResolveIdArgs, HookResolveIdOutput, HookResolveIdReturn, HookUsage, Plugin, PluginContext,
     SharedLoadPluginContext,
@@ -10,6 +10,7 @@ use rolldown::{
     ResolveOptions, SourceMapType,
 };
 use rolldown_common::Output;
+use rolldown_error::{BatchedBuildDiagnostic, DiagnosticOptions};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -158,7 +159,17 @@ fn plain(path: &Path) -> PathBuf {
     out
 }
 
-pub fn bundle(request: &Arc<Request>) -> Result<Bundle, String> {
+/// The file that a path without an ending means.
+fn with_ending(path: &Path) -> PathBuf {
+    if path.is_file() {
+        return path.to_path_buf();
+    }
+    let endings = [".ts", ".tsx", ".js", ".jsx", ".mjs", "/index.ts", "/index.js"];
+    let found = endings.iter().map(|end| PathBuf::from(format!("{}{end}", path.display()))).find(|p| p.is_file());
+    found.unwrap_or(path.to_path_buf())
+}
+
+pub fn bundle(request: &Arc<Request>) -> Result<Bundle, Problem> {
     let mut out = Bundle::default();
     if request.entries.is_empty() {
         return Ok(out);
@@ -176,7 +187,7 @@ pub fn bundle(request: &Arc<Request>) -> Result<Bundle, String> {
             inline.insert(id.clone(), code.clone());
             id
         } else {
-            slashes(&path)
+            slashes(&with_ending(&path))
         };
         // The marks of parameters, as in `!id.ao`, do not belong in addresses.
         let name = stem.replace(['!', '[', ']', '.'], "");
@@ -209,12 +220,12 @@ pub fn bundle(request: &Arc<Request>) -> Result<Bundle, String> {
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     let sources = Sources { request: request.clone(), inline };
     let made = runtime.block_on(async {
-        let mut bundler = Bundler::with_plugins(options, vec![Plugin::new_shared(sources)]).map_err(|e| e.to_string())?;
-        let made = bundler.generate().await.map_err(|e| e.to_string())?;
-        bundler.close().await.map_err(|e| e.to_string())?;
-        Ok::<_, String>(made)
+        let mut bundler = Bundler::with_plugins(options, vec![Plugin::new_shared(sources)])?;
+        let made = bundler.generate().await?;
+        bundler.close().await?;
+        Ok(made)
     });
-    let made = made.map_err(|e| tidy(&e, &root))?;
+    let made = made.map_err(|e| explain(e, request, &ids, &root))?;
     out.warnings = made.warnings.iter().map(|w| tidy(&w.to_string(), &root)).collect();
 
     let mut chunks = BTreeMap::new();
@@ -236,7 +247,7 @@ pub fn bundle(request: &Arc<Request>) -> Result<Bundle, String> {
     }
     for (key, id) in &ids {
         if !out.scripts.contains_key(key) {
-            return Err(format!("no script came out of {}", tidy(id, &root)));
+            return Err(format!("no script came out of {}", tidy(id, &root)).into());
         }
     }
     Ok(out)
@@ -256,6 +267,32 @@ fn reach(chunks: &BTreeMap<String, Arc<rolldown_common::OutputChunk>>, from: &st
     }
     found.remove(from);
     found
+}
+
+/// The first thing that went wrong, with its place in a file that a person can open.
+fn explain(all: BatchedBuildDiagnostic, request: &Request, ids: &[(String, String)], root: &Path) -> Problem {
+    let all = all.into_vec();
+    let Some(first) = all.first() else { return Problem::from("the scripts cannot be bundled".to_string()) };
+    let options = DiagnosticOptions { cwd: root.to_path_buf() };
+    let mut out = Problem::from(tidy(&first.to_message_with(&options), root));
+    let Some((file, line, column, _)) = first.to_diagnostic_with(&options).get_primary_location() else { return out };
+    out.file = tidy(&slashes(Path::new(&file)), root);
+    out.line = line;
+    out.column = column + 1;
+    // Code in a component is counted from the first line of the component.
+    let inside = ids.iter().position(|(_, id)| tidy(id, root) == out.file).map(|n| &request.entries[n]);
+    if let Some(entry) = inside.filter(|e| e.file.is_empty()) {
+        let source = std::fs::read_to_string(root.join(&entry.from)).unwrap_or_default().replace("\r\n", "\n");
+        let code = entry.code.replace("\r\n", "\n");
+        out.file = entry.from.clone();
+        out.line = source.find(&code).map_or(0, |at| {
+            if line == 1 {
+                out.column += at - source[..at].rfind('\n').map_or(0, |i| i + 1);
+            }
+            line + source[..at].matches('\n').count()
+        });
+    }
+    out
 }
 
 /// Messages name files from the project, not from the disk.

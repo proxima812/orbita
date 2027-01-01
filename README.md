@@ -6,7 +6,7 @@ Orbita is a static site engine written in [Blood](https://github.com/anomalyco/b
 
 > **Alpha.** Orbita works and is tested, but file formats and settings can still change between versions. Blood itself is pre-alpha. Try it on a small site before you trust it with a big one.
 
-It is one executable. There is no Node.js, no `node_modules`, and no JavaScript on your pages unless you put it there.
+It is two small programs: `orbita` builds the site, and `orbita-pack` bundles its scripts. There is no Node.js to install, no `node_modules` unless you want a package from npm, and no JavaScript on your pages unless you put it there.
 
 A component is an `.ao` file. Files named `.astro` work too.
 
@@ -64,13 +64,15 @@ Each one is a folder you can copy and change: `./orbita dev examples/gym`.
 - **Pages from files**, including `!id.ao` and `!!path.ao` for many pages from one file, `getStaticPaths` and `paginate`
 - **Content collections** from Markdown, YAML and JSON, with highlighted code
 - **Islands**: a module that loads at once, when idle, when visible or on a media query
+- **Scripts in TypeScript**, bundled with files of your project and packages from npm, by [Rolldown](https://rolldown.rs)
+- **Small files**: scripts, styles and pages are minified, and newer CSS is rewritten for older browsers
 - **Preview** that reloads the browser and shows mistakes with the file, the line and the code around it
 - **Search engines and assistants**: titles, descriptions, sharing tags, structured data, a sitemap, `robots.txt` and `llms.txt` without asking
 - **Extras**: endpoints such as `feed.xml.js`, redirects, and assets named by their content
 
 ## What it is not
 
-Orbita is not a port of Astro and is not affiliated with it. It borrows the file format and the idea of islands, and covers part of what Astro does. React, Vue and Svelte components, npm packages, bundling, server rendering and MDX are not supported. The [full comparison](docs/src/content/guide/differences.md) lists every gap I know of.
+Orbita is not a port of Astro and is not affiliated with it. It borrows the file format and the idea of islands, and covers part of what Astro does. React, Vue and Svelte components, server rendering and MDX are not supported. The [full comparison](docs/src/content/guide/differences.md) lists every gap I know of.
 
 ## How it works
 
@@ -84,7 +86,10 @@ Component scripts run in a small interpreter for a subset of JavaScript that als
 | `engine/content.blood`, `markdown.blood` | Collections, frontmatter, Markdown and code colours |
 | `engine/seo.blood` | What pages tell search engines, link previews and assistants |
 | `engine/load.blood`, `settings.blood` | Find and link imports, read and check the settings |
+| `engine/pack.blood` | Collect scripts for the bundler and hand the site to it |
 | `engine/site.blood`, `dev.blood`, `main.blood` | Routes, the build, the preview server, the command line |
+
+`packer/` holds `orbita-pack`, in Rust. The engine writes the whole site first, then hands it over with a list of scripts, and puts the result in place only when everything worked.
 
 ## Working on it
 
@@ -93,6 +98,9 @@ blood check                  # types
 blood test                   # everything, needs clang
 blood test --engine vm       # the tests that need no files, works without clang
 blood lint
+
+cd packer && cargo build --release   # the bundler; copy orbita-pack next to orbita
+node tests/bundling.mjs ./orbita     # both together, on a real site
 ```
 
 Tests in `tests/` build whole small sites in memory and compare the output. Another 834 expressions are compared with what Node.js answers: add one to `tests/conformance/cases.mjs` and run `node tests/conformance/generate.mjs`.

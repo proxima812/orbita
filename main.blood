@@ -55,10 +55,18 @@ fn run_build(folder: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio
         if site.target.len() == 0 { for t in TARGET { site.target.push(t.clone()) } }
         let w = write_site(move site)?
         if w.packing.request != "" {
-            let done = pack(packer, w.packing)?
+            let done = pack(packer, folder, w.packing)?
             for line in done.warnings { say("  $line") }
         }
         finish(w)?
+        w.report.files = 0
+        w.report.bytes = 0
+        let files: Vec<str> = []
+        list_files(w.dir, "", true, mut files)
+        for f in files {
+            w.report.files += 1
+            w.report.bytes += (std.sys.Fs.stat("${w.dir}/$f") catch { std.sys.IoError { .. } => continue }).len
+        }
         w.report
     }
     match move r {

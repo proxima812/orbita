@@ -90,7 +90,7 @@ check("unused and development code is gone", !/UNUSED|ONLY-DEV/.test(scripts + p
 check("settings reach scripts", scripts.includes("/docs") && !scripts.includes("import.meta.env"));
 check("types are gone", !/: (number|string|HTMLElement)/.test(scripts));
 check("styles from scripts are in them, nesting undone", scripts.includes(".tiny b{color:#00f}"));
-check("files from styles and scripts are there", names.some((n) => /^dot\..+\.svg$/.test(n)) && /url\(\/docs\/_assets\/dot\.\w+\.svg#x\)/.test(scripts));
+check("files from styles and scripts are there", names.some((n) => /^dot\..+\.svg$/.test(n)) && /url\("\/docs\/_assets\/dot\.\w+\.svg#x"\)/.test(scripts));
 check("page styles are small, nesting undone", page.includes(":hover{color:#00000080}") || /\.w[^{]*:hover\{color:#0000ff80\}/.test(page));
 check("comments are gone, text in <pre> is not", !page.includes("note") && page.includes("<pre>\n  two  spaces\n</pre>"));
 check("compressed files hold the same", gunzipSync(readFileSync(join(site, "dist/long.css.gz"))).equals(readFileSync(join(site, "dist/long.css"))) && brotliDecompressSync(readFileSync(join(site, "dist/long.css.br"))).equals(readFileSync(join(site, "dist/long.css"))));
@@ -102,6 +102,9 @@ check("the last good site is still there", read("index.html") === page);
 write("src/islands/b.ts", "export default (el: HTMLElement) => { el.textContent = ; };");
 check("a mistake in a script is shown with its place", /b\.ts:1:\d+/.test(build()));
 write("src/islands/b.ts", files["src/islands/b.ts"]);
+write("src/Widget.ao", files["src/Widget.ao"].replace("loud(\"hi\")", "loud("));
+check("and so is one in a component", /src\/Widget\.ao:5:\d+/.test(build()));
+write("src/Widget.ao", files["src/Widget.ao"]);
 
 const port = 4300 + Math.floor(Math.random() * 600);
 const dev = spawn(orbita, ["dev", site, "--port", String(port)], { stdio: "ignore" });

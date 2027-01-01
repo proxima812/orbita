@@ -139,7 +139,7 @@ pub fn find_packer() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
 }
 
 /// Has `orbita-pack` do what is asked of it.
-pub fn pack(packer: str, p: Packing) -> Packed needs { std.sys.Fs, std.sys.Process } fails { Failure } {
+pub fn pack(packer: str, root: str, p: Packing) -> Packed needs { std.sys.Fs, std.sys.Process } fails { Failure } {
     let ask = "${p.dir}/.orbita-pack.json"
     std.sys.Fs.write(ask, std.bytes.of_str(p.request)) catch { std.sys.IoError { .. } => fail Failure { msg: "cannot write into `${p.dir}`", place: .None } }
     let c = std.sys.command(packer)
@@ -150,19 +150,19 @@ pub fn pack(packer: str, p: Packing) -> Packed needs { std.sys.Fs, std.sys.Proce
         fail Failure { msg: "`$packer` stopped without an answer (${std.text.show(out.status)}); is it the one that came with orbita $VERSION?\n${std.text.from_utf8_lossy(out.stderr).trim()}", place: .None }
     }
     let vm = Vm.new(Config {})
-    let r: Result<Packed, Fault> = try {
-        let v = vm.parse_json("orbita-pack", std.text.from_utf8_lossy(out.stdout))?
-        let problem = vm.option(v, "error")
-        if problem != "" { fail fault(problem, 0) }
-        let n = vm.prop(v, "scripts")
-        let b = vm.prop(v, "script_bytes")
-        Packed { warnings: vm.texts(vm.prop(v, "warnings")), scripts: if n is .Num(x) { x.to_u64() } else { 0 }, script_bytes: if b is .Num(x) { x.to_u64() } else { 0 } }
+    let v = vm.parse_json("orbita-pack", std.text.from_utf8_lossy(out.stdout)) catch { Fault { msg, .. } => fail Failure { msg: "`$packer` answered something else: $msg", place: .None } }
+    let problem = vm.option(v, "error")
+    if problem != "" {
+        let path = vm.option(v, "file")
+        let line = vm.count_of(v, "line")
+        let text = if path == "" || line == 0 { "" } else { std.sys.Fs.read_text(under(root, path)) catch { _ => "" } }
+        if text == "" || text.split("\n").len() < line { fail Failure { msg: if path == "" || problem.contains(path) { problem } else { "$problem, in $path" }, place: .None } }
+        fail Failure { msg: problem, place: .Some(Place { path, line, col: vm.count_of(v, "column"), excerpt: excerpt_of(text, line) }) }
     }
-    match move r {
-        .Ok(x) => x
-        .Err(f) => {
-            let said = std.text.from_utf8_lossy(out.stderr).trim()
-            fail Failure { msg: if said == "" { f.msg.clone() } else { "${f.msg}\n$said" }, place: .None }
-        }
-    }
+    Packed { warnings: vm.texts(vm.prop(v, "warnings")), scripts: vm.count_of(v, "scripts"), script_bytes: vm.count_of(v, "script_bytes") }
+}
+
+fn Vm.count_of(mut vm: Vm, v: Value, name: str) -> u64 {
+    let n = vm.prop(v, name)
+    if n is .Num(x) { x.to_u64() } else { 0 }
 }

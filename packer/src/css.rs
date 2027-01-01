@@ -4,7 +4,14 @@ use crate::Request;
 use lightningcss::dependencies::{Dependency, DependencyOptions};
 use lightningcss::stylesheet::{MinifyOptions, ParserOptions, PrinterOptions, StyleSheet};
 use lightningcss::targets::{Browsers, Targets};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
+
+thread_local! {
+    /// Pages of one site mostly carry the same styles, so each is worked on once.
+    static DONE: RefCell<HashMap<String, String>> = RefCell::default();
+}
 
 /// `["chrome111", "safari16.4", "es2022"]` as browsers. Names that only matter to scripts are skipped.
 pub fn browsers(target: &[String]) -> Targets {
@@ -34,16 +41,21 @@ fn parser<'i>(file: &str) -> ParserOptions<'i> {
 
 /// The same styles in fewer bytes. Styles that cannot be read are kept as they are.
 pub fn shrink(source: &str, file: &str, target: &[String], warnings: &mut Vec<String>) -> String {
+    if let Some(done) = DONE.with_borrow(|all| all.get(source).cloned()) {
+        return done;
+    }
     let result = (|| {
         let mut sheet = StyleSheet::parse(source, parser(file)).map_err(|e| e.to_string())?;
         sheet.minify(MinifyOptions { targets: browsers(target), ..Default::default() }).map_err(|e| e.to_string())?;
         let printed = sheet.to_css(PrinterOptions { minify: true, targets: browsers(target), ..Default::default() });
         printed.map(|css| css.code).map_err(|e| e.to_string())
     })();
-    result.unwrap_or_else(|e: String| {
+    let small = result.unwrap_or_else(|e: String| {
         warnings.push(format!("styles in {file} were left as they are: {e}"));
         source.to_string()
-    })
+    });
+    DONE.with_borrow_mut(|all| all.insert(source.to_string(), small.clone()));
+    small
 }
 
 /// A style sheet that a script imports, as a module that adds it to the page. Files it refers to
