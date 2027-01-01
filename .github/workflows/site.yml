@@ -22,7 +22,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,9 +52,27 @@ jobs:
           blood check
           blood test
 
+      - name: Restore the bundler
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            packer/target
+          key: packer-${{ runner.os }}-${{ hashFiles('packer/Cargo.lock', 'packer/src/**') }}
+          restore-keys: packer-${{ runner.os }}-
+
+      - name: Build and test the bundler
+        working-directory: packer
+        run: |
+          cargo test --release --locked
+          cargo build --release --locked
+          cp target/release/orbita-pack ..
+
       - name: Build the documentation and the examples
         run: |
           blood build orbita.main --release -o orbita
+          node tests/bundling.mjs ./orbita
           sh examples/build.sh ./orbita
           node tests/links.mjs docs/dist orbita
 

@@ -180,14 +180,39 @@ fn Output.put(mut o: Output, path: str, move bytes: Vec<u8>) needs { std.sys.Fs 
     } catch { std.sys.IoError { .. } => fail fault("cannot write `$path` into the output folder", 0) }
 }
 
-/// Builds the site in `site.root` into its output folder.
+/// Builds the site in `site.root` into its output folder, without `orbita-pack`.
 pub fn build(move site: Config) -> Report needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let w = write_site(move site)?
+    finish(w)?
+    w.report
+}
+
+/// A site that is written beside its output folder and can take its place.
+pub struct Written {
+    pub report: Report
+    pub packing: Packing
+    /// The output folder, for reading and for messages.
+    pub dir: str
+    pub out: str
+}
+
+/// Puts a written site in place of the old one.
+pub fn finish(w: Written) needs { std.sys.Fs } fails { Failure } {
+    let r: Result<(), Fault> = try {
+        remove_dir(w.dir)?
+        std.sys.Fs.rename(w.packing.dir, w.dir) catch { std.sys.IoError { .. } => fail fault("cannot replace the folder `${w.out}`; is a file in it open elsewhere?", 0) }
+    }
+    if r is .Err(f) { fail Failure { msg: f.msg.clone(), place: .None } }
+}
+
+/// Writes every page of the site beside its output folder, which stays as it is.
+pub fn write_site(move site: Config) -> Written needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
     let vm = Vm.new(move site)
     vm.now_ms = (std.sys.Clock.wall().ns / 1_000_000).to_f64()
     vm.set_env()
-    let r: Result<Report, Fault> = try { vm.build_all()? }
+    let r: Result<Written, Fault> = try { vm.build_all()? }
     match move r {
-        .Ok(report) => report
+        .Ok(w) => w
         .Err(f) => fail vm.failure(f)
     }
 }
@@ -209,13 +234,14 @@ pub fn Vm.set_env(mut vm: Vm) {
     }
     let meta = vm.plain()
     vm.put_str(meta, "env", env)
+    vm.env = env
     let holder = vm.plain()
     vm.put_str(holder, "meta", meta)
     let name = vm.a.intern("import")
     vm.declare(0, name, holder, false)
 }
 
-fn Vm.build_all(mut vm: Vm) -> Report needs { std.sys.Fs } fails { Fault } {
+fn Vm.build_all(mut vm: Vm) -> Written needs { std.sys.Fs } fails { Fault } {
     let root = vm.site.root.clone()
     let routes = find_routes(root)
     if routes.len() == 0 { fail fault("there are no pages: add one as src/pages/index.ao", 0) }
@@ -228,6 +254,8 @@ fn Vm.build_all(mut vm: Vm) -> Report needs { std.sys.Fs } fails { Fault } {
     list_files(under(root, "public"), "", true, mut public)
     for f in public { o.write(f, read_bytes(under(root, "public/$f"))?)? }
     let pages: Vec<str> = []
+    // The files of those pages.
+    let files: Vec<str> = []
     let infos: Vec<PageInfo> = []
     // Pages whose breadcrumbs wait for the titles of other pages: (file, address, page).
     let waiting: Vec<(str, str, str)> = []
@@ -243,6 +271,7 @@ fn Vm.build_all(mut vm: Vm) -> Report needs { std.sys.Fs } fails { Fault } {
                 pages.push(t.url.clone())
                 let whole = assemble(page, head)
                 infos.push(page.dressing.info.clone())
+                files.push(path.clone())
                 if whole.contains(CRUMBS) {
                     o.seen.push(path.clone())
                     waiting.push((path, t.url.clone(), whole))
@@ -265,9 +294,11 @@ fn Vm.build_all(mut vm: Vm) -> Report needs { std.sys.Fs } fails { Fault } {
     if vm.site.robots && vm.site.base == "/" && !o.seen.contains("robots.txt") { o.write("robots.txt", std.bytes.of_str(robots(vm.site)))? }
     if vm.site.sitemap && !o.seen.contains("sitemap.xml") { o.write("sitemap.xml", std.bytes.of_str(sitemap(vm.site, infos)))? }
     if vm.site.seo.on && vm.site.seo.llms && vm.site.site != "" && !o.seen.contains("llms.txt") { o.write("llms.txt", std.bytes.of_str(vm.llms_text(infos)))? }
-    remove_dir(final_dir)?
-    std.sys.Fs.rename(o.dir, final_dir) catch { std.sys.IoError { .. } => fail fault("cannot replace the folder `${vm.site.out}`; is a file in it open elsewhere?", 0) }
-    Report { pages, files: o.seen.len(), bytes: o.bytes, log: vm.log.clone(), notes: site_notes(infos) }
+    let styles: Vec<str> = []
+    for f in o.seen { if f.starts_with("${vm.site.assets}/style.") && f.ends_with(".css") && !public.contains(f) { styles.push(f.clone()) } }
+    let packing = Packing { dir: o.dir.clone(), request: vm.pack_request(o.dir, files, styles)? }
+    let report = Report { pages, files: o.seen.len(), bytes: o.bytes, log: vm.log.clone(), notes: site_notes(infos) }
+    Written { report, packing, dir: final_dir, out: vm.site.out.clone() }
 }
 
 /// Styles for the page's `<head>`: written out, or as a link to a file shared between pages.
@@ -310,9 +341,14 @@ fn sitemap(site: Config, pages: Vec<PageInfo>) -> str {
     out
 }
 
+/// Where a preview keeps its bundled scripts.
+const DEV_DIR: str = ".orbita/dev"
+
 /// What a preview answers for one address.
 pub enum Answer {
     Page(str)
+    /// A page whose scripts `orbita-pack` has to bundle first: the page, its file, what to ask.
+    Unpacked(str, str, Packing)
     /// body, content type
     File(Vec<u8>, str)
     Missing
@@ -347,6 +383,9 @@ fn Vm.answer(mut vm: Vm, url: str, head: str) -> Answer needs { std.sys.Fs } fai
         if !file.starts_with("src/") || !vm.is_file(file) { return .Missing }
         return .File(read_bytes(under(root, file))?, content_type(file))
     }
+    if path.starts_with("${vm.site.assets}/") && vm.is_file("$DEV_DIR/$path") {
+        return .File(read_bytes(under(root, "$DEV_DIR/$path"))?, content_type(path))
+    }
     if path != "" && vm.is_file("public/$path") {
         return .File(read_bytes(under(root, "public/$path"))?, content_type(path))
     }
@@ -366,7 +405,11 @@ fn Vm.answer(mut vm: Vm, url: str, head: str) -> Answer needs { std.sys.Fs } fai
             if r.endpoint { return .File(std.bytes.of_str(vm.run_endpoint(r, unit, t)?), content_type(t.url)) }
             let page = vm.render_page(unit, t.url, r.pattern, t.params, t.props)?
             let css = if page.css == "" { "" } else { "<style>${page.css}</style>" }
-            return .Page(assemble(page, "$css$head").replace(CRUMBS, ""))
+            let whole = assemble(page, "$css$head").replace(CRUMBS, "")
+            let dir = under(root, DEV_DIR)
+            let file = "page-${short_hash(std.bytes.of_str(want))}.html"
+            let request = vm.pack_request(dir, [file.clone()], [])?
+            return if request == "" { .Page(whole) } else { .Unpacked(whole, file, Packing { dir, request }) }
         }
     }
     .Missing

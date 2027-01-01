@@ -1,0 +1,54 @@
+/// What the engine hands to `orbita-pack`, and what it does without it.
+namespace orbita
+
+/// Writes the files as a site for `orbita-pack`: the page, and what would be asked. Or the error.
+fn packed(files: Vec<(str, str)>, pack: bool) -> (str, str) {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        for f in files {
+            let ok: Result<(), std.sys.IoError> = try {
+                std.sys.Fs.make_dir_all(dir_of("site/${f.0}"))?
+                std.sys.write_text("site/${f.0}", f.1)?
+            }
+            assert ok is .Ok(_)
+        }
+        let r: Result<Written, Failure> = try {
+            let site = read_config("site", false)?
+            site.seo.on = false
+            site.pack = pack
+            write_site(move site)?
+        }
+        match move r {
+            .Ok(w) => (std.sys.Fs.read_text("site/dist.tmp/index.html") catch { _ => "" }, w.packing.request.clone())
+            .Err(e) => ("! ${std.text.show(e)}", "")
+        }
+    }
+}
+
+test "scripts are bundled once, wherever they are used" {
+    let part = "<script>import { a } from './a';\na();</script><i client:load client:module=\"./b.ts\" client:props={{ n: 1 }}></i>"
+    let index = "---\nimport Part from '../ui/Part.ao';\n---\n<Part /><Part /><b client:idle client:module=\"@/ui/b.ts\"></b><u client:idle client:module=\"/old.js\"></u><s client:visible client:module=\"some-package\"></s>"
+    let files: Vec<(str, str)> = [("orbita.config.ts", "export default { base: '/docs', alias: { '#ui': 'src/ui' }, env: { N: 2 }, build: { minify: { html: false }, target: 'es2020' } }"), ("src/ui/Part.ao", part), ("src/pages/index.ao", index)]
+    let got = packed(files, true)
+    let island = "data-module=\"orbita:script:1\" data-props=\"{&quot;n&quot;:1}\"></i>"
+    assert got.0.contains(island) && got.0.contains("<b data-island=\"idle\" data-module=\"orbita:script:1\">")
+    assert got.0.contains("data-module=\"/old.js\"") && got.0.contains("<s data-island=\"visible\" data-module=\"orbita:script:2\">")
+    assert got.0.split("<script type=\"module\" src=\"orbita:script:0\"></script>").len() == 2
+    assert got.1.contains("\"dir\":\"site/dist.tmp\",\"base\":\"/docs\",\"assets\":\"_assets\"")
+    assert got.1.contains("{\"key\":\"orbita:script:1\",\"file\":\"src/ui/b.ts\",\"code\":\"\",\"from\":\"\"}")
+    assert got.1.contains("\"from\":\"src/ui/Part.ao\"") && got.1.contains("export { default } from \\\"some-package\\\";")
+    assert got.1.contains("\"pages\":[\"index.html\"]") && got.1.contains("\"target\":[\"es2020\"]")
+    assert got.1.contains("\"minify\":{\"js\":true,\"css\":true,\"html\":false}") && got.1.contains("\"N\":2") && got.1.contains("\"#ui\":\"src/ui\"")
+}
+
+test "without orbita-pack plain scripts still work" {
+    let plain = packed([("src/pages/index.ao", "<p>x</p><script>import a from '/a.js';\nimport 'https://ex.com/b.js';</script>")], false)
+    assert plain.0.contains("<script type=\"module\">import a from '/a.js';") && plain.1 == ""
+    assert packed([("src/pages/index.ao", "<script>\n  import {\n    a,\n  } from \"./a\";\n</script>")], false).0.contains("orbita-pack")
+    assert packed([("src/pages/index.ao", "<p client:load client:module=\"./a.ts\"></p>")], false).0.contains("`client:module=\"./a.ts\"` needs `orbita-pack`")
+}
+
+test "a site with nothing to finish is left alone" {
+    let off = ("orbita.config.ts", "export default { build: { minify: false } }")
+    assert packed([off.clone(), ("src/pages/index.ao", "<p>x</p>")], true).1 == ""
+    assert packed([("src/pages/index.ao", "<p>x</p>")], true).1 != ""
+}

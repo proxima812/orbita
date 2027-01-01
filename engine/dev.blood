@@ -25,7 +25,7 @@ fn stamp(root: str, file: str, mut all: str) needs { std.sys.Fs } {
 }
 
 /// Answers every request from the project in `root`.
-pub layer Preview(move root: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+pub layer Preview(move root: str, move packer: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {}
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -40,7 +40,12 @@ pub layer Preview(move root: str): http.App needs { std.sys.Fs, std.sys.Clock, s
             // The bare address is what people type first, so send them on to the site.
             if base != "" && path == "/" { return page_response(200, redirect_page("$base/")) }
             let url = if base == "" { path.clone() } else { std.text.strip_prefix(path, base) ?? return page_response(404, missing_page(path)) }
-            preview(move site, url, RELOAD_JS, mut log)?
+            site.for_preview()
+            site.pack = packer != ""
+            match preview(move site, url, RELOAD_JS, mut log)? {
+                .Unpacked(page, file, p) => .Page(bundled(packer, root, page, file, p, mut log)?)
+                other => other
+            }
         }
         for line in log { std.sys.Stdio.eprintln("  console: $line") }
         let ms = started.elapsed_ms()
@@ -50,7 +55,7 @@ pub layer Preview(move root: str): http.App needs { std.sys.Fs, std.sys.Clock, s
                 page_response(200, text)
             }
             .Ok(.File(bytes, kind)) => no_store(http.Response.bytes(200, bytes).with_content_type(kind))
-            .Ok(.Missing) => {
+            .Ok(.Missing | .Unpacked(_, _, _)) => {
                 std.sys.Stdio.eprintln("  404 $path")
                 page_response(404, missing_page(path))
             }
@@ -60,6 +65,19 @@ pub layer Preview(move root: str): http.App needs { std.sys.Fs, std.sys.Clock, s
             }
         }
     }
+}
+
+/// The page with its scripts bundled.
+fn bundled(packer: str, root: str, page: str, file: str, p: Packing, mut log: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fails { Failure } {
+    let path = "${p.dir}/$file"
+    let wrote: Result<(), std.sys.IoError> = try {
+        std.sys.Fs.make_dir_all(p.dir)?
+        std.sys.Fs.write(path, std.bytes.of_str(page))?
+    }
+    if wrote is .Err(_) { fail Failure { msg: "cannot write into `${p.dir}`", place: .None } }
+    let done = pack(packer, root, p)?
+    for w in done.warnings { log.push(w.clone()) }
+    std.sys.Fs.read_text(path) catch { _ => fail Failure { msg: "cannot read `$path`", place: .None } }
 }
 
 fn no_store(move r: http.Response) -> http.Response { r.with_header("cache-control", "no-store") }

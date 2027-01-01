@@ -228,7 +228,7 @@ fn Vm.write_element(mut vm: Vm, tag: str, attrs: Ids, kids: Ids, scope: u32, pos
     for i in 0..at.names.len() {
         if !is_directive(at.names[i]) { vm.write_attr(at.names[i], at.vals[i], mut out) }
     }
-    vm.write_island(tag, at, pos, mut out)?
+    vm.write_island(tag, at, scope, pos, mut out)?
     if !is_outside_scoping(tag) {
         let mark = vm.scope_attr(scope)
         if mark != "" {
@@ -262,18 +262,25 @@ fn Vm.write_set(mut vm: Vm, at: Attrs, mut out: std.bytes.Bytes) -> bool fails {
 }
 
 /// An element with a `client:` directive is brought to life in the browser by a module.
-fn Vm.write_island(mut vm: Vm, tag: str, at: Attrs, pos: u32, mut out: std.bytes.Bytes) fails { Fault } {
+fn Vm.file_here(vm: Vm, scope: u32) -> str {
+    let .Some(.Num(u)) = vm.lookup(scope, vm.unit_name) else { return "" }
+    vm.units[u.to_u64()].path.clone()
+}
+
+fn Vm.write_island(mut vm: Vm, tag: str, at: Attrs, scope: u32, pos: u32, mut out: std.bytes.Bytes) fails { Fault } {
     let when = ""
     for name in ["load", "idle", "visible", "media"] { if at.has("client:$name") { when = name.clone() } }
     if when == "" { return }
     let module = at.get("client:module")
     if is_nullish(module) || (module is .Bool(_)) {
-        fail fault("`<$tag client:$when>` also needs `client:module=\"/path/to/module.js\"`", pos)
+        fail fault("`<$tag client:$when>` also needs `client:module=\"./script.ts\"`", pos)
     }
     vm.page.islands = true
+    let found = vm.island_module(vm.text_of(module), vm.file_here(scope), pos)?
+    let address = vm.str(found)
     let kind = vm.str(move when)
     vm.write_attr("data-island", kind, mut out)
-    vm.write_attr("data-module", module, mut out)
+    vm.write_attr("data-module", address, mut out)
     if at.has("client:media") { vm.write_attr("data-media", at.get("client:media"), mut out) }
     let props = at.get("client:props")
     if !is_nullish(props) {
@@ -288,7 +295,7 @@ fn Vm.render_script(mut vm: Vm, attrs: Ids, kids: Ids, scope: u32, pos: u32, mut
         if kids.n == 0 { return }
         if vm.a.node(vm.a.item(kids, 0)) is .Raw(s) {
             let code = vm.a.text(s).trim()
-            if !vm.page.scripts.contains(code) { vm.page.scripts.push(move code) }
+            vm.add_script(code, vm.file_here(scope), pos)?
         }
         return
     }
@@ -603,7 +610,7 @@ pub fn assemble(page: Rendered, styles: str) -> str {
     let head = "${page.dressing.head}$styles"
     let foot = ""
     if page.islands { foot.push("<script type=\"module\">$ISLANDS_JS</script>") }
-    for s in page.scripts { foot.push("<script type=\"module\">$s</script>") }
+    for s in page.scripts { foot.push(s) }
     let body = opened(page.body.trim(), page.lang, page.dressing.first)
     let out = ""
     if !std.text.ascii_lower_str(char_slice(body, 0, 9)).starts_with("<!doctype") { out.push("<!DOCTYPE html>\n") }

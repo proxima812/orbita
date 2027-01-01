@@ -21,7 +21,7 @@ const questions = [
 ];
 ---
 <Page title="Overhang, a bouldering gym" description="Four-metre walls, thick mats and new routes every Tuesday.">
-  <div class="wall" client:load client:module={`${import.meta.env.BASE_URL.replace(/\/$/, "")}/islands/wall.js`}>
+  <div class="wall" client:load client:module="../islands/wall.ts">
     <header>
       <a href="#top" class="name">Overhang</a>
       <nav aria-label="Main"><a href="#routes">Routes</a><a href="#hours">Hours</a><a href="#prices">Prices</a></nav>
@@ -55,7 +55,7 @@ const questions = [
     </table>
   </section>
 
-  <section id="hours" client:idle client:module={`${import.meta.env.BASE_URL.replace(/\/$/, "")}/islands/today.js`} client:props={{ hours: hours.map(({ open, close }) => ({ open, close })) }}>
+  <section id="hours" client:idle client:module="../islands/today.ts" client:props={{ hours: hours.map(({ open, close }) => ({ open, close })) }}>
     <h2>Hours</h2>
     <p><output>Open every day of the week.</output></p>
     <table>
