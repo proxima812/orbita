@@ -158,14 +158,29 @@ pub struct Page {
     pub redirect: str = ""
 }
 
-/// `orbita.config.json`.
+/// What the settings file says; see `settings.blood`.
 pub struct Config {
     pub root: str = "."
     pub site: str = ""
     pub base: str = "/"
     pub out: str = "dist"
     pub sitemap: bool = false
+    /// Addresses the sitemap leaves out.
+    pub unlisted: Vec<str> = []
+    pub robots: bool = false
+    /// Addresses that `robots.txt` asks search engines to stay away from.
+    pub disallow: Vec<str> = []
     pub redirects: Vec<(str, str)> = []
+    /// Names that imports may begin with, and the folders they stand for.
+    pub alias: Vec<(str, str)> = []
+    /// Additions to `import.meta.env`, with their values as JSON.
+    pub env: Vec<(str, str)> = []
+    pub port: u16 = 4321
+    /// The folder for files named by their content.
+    pub assets: str = "_assets"
+    /// Styles this small are cheaper inside the page than as a request of their own.
+    pub inline_css: u64 = 4096
+    pub highlight: bool = true
     /// Serving a preview rather than building.
     pub dev: bool = false
 }

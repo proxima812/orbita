@@ -3,9 +3,10 @@ namespace orbita
 
 pub struct Heading { pub depth: u64, pub slug: str, pub text: str }
 
-pub fn markdown_html(src: str) -> str {
+pub fn markdown_html(src: str, colour: bool) -> str {
     let page = md.to_html_with(src, md.Options { flavor: .Gfm, unsafe_html: true, heading_ids: false })
-    highlight_blocks(name_headings(page))
+    let named = name_headings(page)
+    if colour { highlight_blocks(named) } else { named }
 }
 
 /// Gives every heading an `id` made of its text, so that links can lead to it. Equal texts get

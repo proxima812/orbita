@@ -63,7 +63,7 @@ const HASH_KEEP: str = "-_.!~*'()/:@&=+$$,;%[]|\\?{}^#"
 pub fn Vm.new_url(mut vm: Vm, address: str, base: str) -> Value fails { Fault } {
     let text = address.trim()
     if !is_absolute(text) {
-        if !is_absolute(base) { fail fault("`$text` is not an absolute URL; set `site` in orbita.config.json", 0) }
+        if !is_absolute(base) { fail fault("`$text` is not an absolute URL; set `site` in the settings", 0) }
         text = resolve_url(text, base)
     }
     let (origin, rest) = split_origin(text)

@@ -1,21 +1,40 @@
 ---
 title: Settings and assets
 order: 6
-summary: The configuration file, images and the environment.
+summary: The settings file, images and the environment.
 ---
-`orbita.config.json` may set any of these:
+A site needs no settings at all. Before you publish it, tell Orbita its address in `orbita.config.ts`:
 
-```json
-{
-  "site": "https://example.com",
-  "base": "/docs",
-  "outDir": "dist",
-  "sitemap": true,
-  "redirects": { "/old": "/new/" }
-}
+```ts
+import { defineConfig } from "orbita/config";
+
+export default defineConfig({
+  site: "https://example.com",
+});
 ```
 
-`site` is the address of the finished site, which `Astro.site` and the sitemap need. `base` is the folder it is published under. Links in your pages are written as you wrote them, so add `import.meta.env.BASE_URL` in front when you use a base.
+That is enough for a sitemap, a `robots.txt` and full addresses in `Astro.url`. The file can also be `orbita.config.js`, `.mjs` or `.json`. It is a normal script: it can import other files of the project, and it can export a function that receives `{ dev }` and returns the settings.
+
+A setting with a wrong name or a wrong kind of value stops the build, and the message says which one it is and what you may have meant.
+
+## Every setting
+
+| Setting | What it does | Without it |
+| --- | --- | --- |
+| `site` | The address of the finished site | No sitemap, no `robots.txt` |
+| `base` | The folder the site is published under, such as `/docs` | `/` |
+| `outDir` | Where the finished site is written | `dist` |
+| `redirects` | Old addresses and where they lead: `{ "/old": "/new/" }` | |
+| `sitemap` | `false` for none, or `{ exclude: ["/drafts/*"] }` | On when there is a `site` |
+| `robots` | `false` for none, or `{ disallow: ["/drafts/"] }` | On when there is a `site` |
+| `alias` | Short names for folders: `{ "@ui": "src/components/ui" }` | `@/` and `~/` are `src/` |
+| `env` | Values for `import.meta.env`: `{ API: "https://api.example.com" }` | |
+| `server.port` | The port of the preview | `4321` |
+| `build.assets` | The folder for files named by their content | `_assets` |
+| `build.inlineCss` | Styles up to this many bytes are written into the page | `4096` |
+| `markdown.highlight` | Colours in code blocks | `true` |
+
+Links in your pages are written as you wrote them, so add `import.meta.env.BASE_URL` in front when you use a `base`. Search engines read `robots.txt` only at the top of an address, so a site with a `base` does not get one. A `robots.txt` or `sitemap.xml` of your own in `public/` is left alone.
 
 ## Images and other files
 
@@ -35,4 +54,4 @@ Add `?raw` to an import to get the text of a file, or `?url` to get the address 
 
 ## Environment
 
-`import.meta.env` has `BASE_URL`, `SITE`, `MODE`, `DEV` and `PROD`.
+`import.meta.env` has `BASE_URL`, `SITE`, `MODE`, `DEV` and `PROD`, and whatever you add with `env`. All of it ends up in files that anyone can read, so keep secrets out.

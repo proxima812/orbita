@@ -81,7 +81,7 @@ Component scripts run in a small interpreter for a subset of JavaScript that als
 | `engine/interp.blood`, `builtins.blood`, `dates.blood`, `format.blood`, `regex.blood`, `url.blood` | Run the script: values, functions, text, lists, dates, `Intl`, regular expressions, addresses |
 | `engine/render.blood`, `css.blood` | Write HTML, fill slots, scope styles, place islands |
 | `engine/content.blood`, `markdown.blood` | Collections, frontmatter, Markdown and code colours |
-| `engine/load.blood` | Find and link imports |
+| `engine/load.blood`, `settings.blood` | Find and link imports, read and check the settings |
 | `engine/site.blood`, `dev.blood`, `main.blood` | Routes, the build, the preview server, the command line |
 
 ## Working on it
