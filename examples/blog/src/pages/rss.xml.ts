@@ -1,4 +1,4 @@
-import type { APIContext } from "orbita";
+import type { APIContext } from "proximity";
 import { about, allRides, link, title } from "@lib/site";
 
 const escape = (text: string) => text.replace(/[<>&]/g, (c) => (c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&amp;"));

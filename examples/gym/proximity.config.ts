@@ -1,8 +1,8 @@
-import { defineConfig } from "orbita/config";
+import { defineConfig } from "proximity/config";
 
 export default defineConfig({
   site: "https://proxima812.github.io",
-  base: "/orbita/examples/gym",
+  base: "/proximity/examples/gym",
   lang: "en",
   seo: { name: "Overhang", titleTemplate: "%s | Overhang" },
 });

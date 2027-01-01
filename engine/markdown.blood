@@ -1,5 +1,5 @@
 /// Markdown to HTML, with highlighted code blocks and a list of headings.
-namespace orbita
+namespace proximity
 
 pub struct Heading { pub depth: u64, pub slug: str, pub text: str }
 

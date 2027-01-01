@@ -55,7 +55,7 @@ What you write inside the element is what people see until the module arrives, a
 
 ## Bundling
 
-Before a site is written, its scripts go through [Rolldown](https://rolldown.rs), the bundler inside Vite. It is part of `orbita-pack`, a program that lies next to `orbita`, so there is nothing to install or set up.
+Before a site is written, its scripts go through [Rolldown](https://rolldown.rs), the bundler inside Vite. It is part of `proximity-pack`, a program that lies next to `proximity`, so there is nothing to install or set up.
 
 - Code that two scripts share is sent once, in a file of its own
 - `await import("./chart")` is fetched only when it runs

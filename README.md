@@ -1,12 +1,12 @@
-# Orbita
+# Proximity
 
-[Documentation](https://proxima812.github.io/orbita/) · [Download](https://github.com/proxima812/orbita/releases/latest) · [Русская версия](README.ru.md)
+[Documentation](https://proxima812.github.io/proximity/) · [Download](https://github.com/proxima812/proximity/releases/latest) · [Русская версия](README.ru.md)
 
-Orbita is a static site engine written in [Blood](https://github.com/anomalyco/blood). It reads components in the format of Astro, runs their scripts while it builds, and writes plain HTML that any host can serve.
+Proximity is a static site engine written in [Blood](https://github.com/anomalyco/blood). It reads components in the format of Astro, runs their scripts while it builds, and writes plain HTML that any host can serve.
 
-> **Alpha.** Orbita works and is tested, but file formats and settings can still change between versions. Blood itself is pre-alpha. Try it on a small site before you trust it with a big one.
+> **Alpha.** Proximity works and is tested, but file formats and settings can still change between versions. Blood itself is pre-alpha. Try it on a small site before you trust it with a big one.
 
-It is two small programs: `orbita` builds the site, and `orbita-pack` bundles its scripts. There is no Node.js to install, no `node_modules` unless you want a package from npm, and no JavaScript on your pages unless you put it there.
+It is two small programs: `proximity` builds the site, and `proximity-pack` bundles its scripts. There is no Node.js to install, no `node_modules` unless you want a package from npm, and no JavaScript on your pages unless you put it there.
 
 A component is an `.ao` file. Files named `.astro` work too.
 
@@ -30,34 +30,45 @@ const posts = await getCollection("blog", ({ data }) => !data.draft);
 </style>
 ```
 
-![The documentation site, built with Orbita: a component on the left, its result on the right](.github/home.png)
+![The documentation site, built with Proximity: a component on the left, its result on the right](.github/home.png)
 
 ## Try it
 
-On Windows, download `orbita-windows-x64.zip` from the [latest release](https://github.com/proxima812/orbita/releases/latest) and run `orbita.exe`. If Windows says `VCRUNTIME140.dll` is missing, install the [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe) from Microsoft. The program is not signed, so Windows may ask you to confirm the first start.
+Download the archive for your system from the [latest release](https://github.com/proxima812/proximity/releases/latest) and unpack it. Both programs belong in one folder.
 
-To build it yourself, you need Blood 0.0.28 and the C toolchain it links with: clang, plus the Visual Studio Build Tools on Windows.
+| System | Archive |
+| --- | --- |
+| Windows | `proximity-windows-x64.zip` |
+| Linux | `proximity-linux-x64.tar.gz`, `proximity-linux-arm64.tar.gz` |
+| macOS on Apple silicon | `proximity-macos-arm64.tar.gz` |
+
+The programs are not signed, so Windows and macOS may ask you to confirm the first start. If Windows says `VCRUNTIME140.dll` is missing, install the [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe) from Microsoft.
 
 ```sh
-git clone https://github.com/proxima812/orbita orbita
-cd orbita
-blood build orbita.main --release -o orbita    # orbita.exe on Windows
-
-./orbita new my-site
-./orbita dev my-site                 # http://localhost:4321
-./orbita build my-site               # writes my-site/dist
-./orbita check my-site               # looks for mistakes, needs TypeScript for types
+./proximity new my-site
+./proximity dev my-site      # http://localhost:4321
+./proximity build my-site    # writes my-site/dist
+./proximity check my-site    # looks for mistakes, needs TypeScript for types
 ```
 
-The documentation in [`docs/`](docs/src/content/guide) is itself an Orbita site. Run `./orbita dev docs` to read it in the browser.
+To build them yourself, you need Blood 0.0.28 with the C toolchain it links with (clang, plus the Visual Studio Build Tools on Windows) and [Rust](https://rustup.rs):
+
+```sh
+git clone https://github.com/proxima812/proximity
+cd proximity
+blood build proximity.main --release -o proximity    # proximity.exe on Windows
+cd packer && cargo build --release                   # then copy target/release/proximity-pack next to proximity
+```
+
+The documentation in [`docs/`](docs/src/content/guide) is itself a Proximity site. Run `./proximity dev docs` to read it in the browser.
 
 ## Sites built with it
 
-| [![Dark page with a list of bicycle rides and their elevation profiles](docs/public/shots/blog.png)](https://proxima812.github.io/orbita/examples/blog/) | [![Blue climbing wall with coloured holds](docs/public/shots/gym.png)](https://proxima812.github.io/orbita/examples/gym/) | [![Periodic table in four colours](docs/public/shots/elements.png)](https://proxima812.github.io/orbita/examples/elements/) |
+| [![Dark page with a list of bicycle rides and their elevation profiles](docs/public/shots/blog.png)](https://proxima812.github.io/proximity/examples/blog/) | [![Blue climbing wall with coloured holds](docs/public/shots/gym.png)](https://proxima812.github.io/proximity/examples/gym/) | [![Periodic table in four colours](docs/public/shots/elements.png)](https://proxima812.github.io/proximity/examples/elements/) |
 | --- | --- | --- |
 | [A cycling blog](examples/blog) in Russian: Markdown, tags, pages of older rides, RSS | [A climbing gym](examples/gym): one page from YAML and JSON, with two islands | [The periodic table](examples/elements): 118 pages from one JSON file, with search |
 
-Each one is a folder you can copy and change: `./orbita dev examples/gym`.
+Each one is a folder you can copy and change: `./proximity dev examples/gym`.
 
 ## What it can do
 
@@ -66,7 +77,7 @@ Each one is a folder you can copy and change: `./orbita dev examples/gym`.
 - **Content collections** from Markdown, YAML and JSON, with highlighted code
 - **Islands**: a module that loads at once, when idle, when visible or on a media query
 - **Scripts in TypeScript**, bundled with files of your project and packages from npm, by [Rolldown](https://rolldown.rs)
-- **Types everywhere**: hints in the editor for props, settings and the fields of your content, and `orbita check` for the whole site
+- **Types everywhere**: hints in the editor for props, settings and the fields of your content, and `proximity check` for the whole site
 - **Checked content**: say what a collection holds in a line per field, and a mistake stops the build
 - **Short imports**: `@layouts/Base.ao` from anywhere, with names of your own if you like
 - **Small files**: scripts, styles and pages are minified, and newer CSS is rewritten for older browsers
@@ -76,7 +87,7 @@ Each one is a folder you can copy and change: `./orbita dev examples/gym`.
 
 ## What it is not
 
-Orbita is not a port of Astro and is not affiliated with it. It borrows the file format and the idea of islands, and covers part of what Astro does. React, Vue and Svelte components, server rendering and MDX are not supported. The [full comparison](docs/src/content/guide/differences.md) lists every gap I know of.
+Proximity is not a port of Astro and is not affiliated with it. It borrows the file format and the idea of islands, and covers part of what Astro does. React, Vue and Svelte components, server rendering and MDX are not supported. The [full comparison](docs/src/content/guide/differences.md) lists every gap I know of.
 
 ## How it works
 
@@ -90,25 +101,25 @@ Component scripts run in a small interpreter for a subset of JavaScript that als
 | `engine/content.blood`, `markdown.blood` | Collections, frontmatter, Markdown and code colours |
 | `engine/seo.blood` | What pages tell search engines, link previews and assistants |
 | `engine/load.blood`, `settings.blood` | Find and link imports, read and check the settings |
-| `engine/schema.blood`, `types.blood`, `typings.blood` | What collections hold, types for editors, `orbita check` |
+| `engine/schema.blood`, `types.blood`, `typings.blood` | What collections hold, types for editors, `proximity check` |
 | `engine/pack.blood` | Collect scripts for the bundler and hand the site to it |
 | `engine/site.blood`, `dev.blood`, `main.blood` | Routes, the build, the preview server, the command line |
 
-`packer/` holds `orbita-pack`, in Rust. The engine writes the whole site first, then hands it over with a list of scripts, and puts the result in place only when everything worked.
+`packer/` holds `proximity-pack`, in Rust. The engine writes the whole site first, then hands it over with a list of scripts, and puts the result in place only when everything worked.
 
 ## Working on it
 
 ```sh
-blood check                  # types
-blood test                   # everything, needs clang
-blood test --engine vm       # the tests that need no files, works without clang
+blood check               # types
+blood test                # everything, needs clang
+blood test --engine vm    # the tests that need no files, works without clang
 blood lint
 
-cd packer && cargo build --release   # the bundler; copy orbita-pack next to orbita
-node tests/bundling.mjs ./orbita     # both together, on a real site
+cd packer && cargo build --release     # the bundler; copy proximity-pack next to proximity
+node tests/bundling.mjs ./proximity    # both together, on a real site
 
 npm install --no-save typescript
-node tests/types.mjs ./orbita        # the types, with a real TypeScript
+node tests/types.mjs ./proximity    # the types, with a real TypeScript
 ```
 
 Tests in `tests/` build whole small sites in memory and compare the output. Another 834 expressions are compared with what Node.js answers: add one to `tests/conformance/cases.mjs` and run `node tests/conformance/generate.mjs`.

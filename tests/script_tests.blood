@@ -1,5 +1,5 @@
 /// The script interpreter: what frontmatter code evaluates to.
-namespace orbita
+namespace proximity
 
 /// The value of `r` after running `src`, as JSON.
 fn eval_js(src: str) -> str {

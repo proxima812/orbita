@@ -1,12 +1,12 @@
 /// What search engines, link previews and assistants read: titles, descriptions, canonical
 /// addresses, structured data and `llms.txt`. Only what a page does not say itself is added.
-namespace orbita
+namespace proximity
 
 /// What `Astro.seo({ .. })` may say.
 const SEO_KEYS: [str; 10] = ["title", "description", "image", "type", "author", "published", "modified", "noindex", "faq", "canonical"]
 
 /// Where the breadcrumbs of a page go once the titles of the pages above it are known.
-const CRUMBS: str = "<!--orbita:crumbs-->"
+const CRUMBS: str = "<!--proximity:crumbs-->"
 
 /// What the rest of the site needs to know about a finished page.
 pub struct PageInfo {

@@ -1,0 +1,130 @@
+# Builds both programs for every system, tries them on a real site, and attaches them to a
+# draft release when a version is tagged.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: 0.0.28
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            runs-on: windows-2025
+            blood: windows-x86_64.zip
+            sha256: 096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b
+            exe: .exe
+          - name: linux-x64
+            runs-on: ubuntu-22.04
+            blood: linux-x86_64.tar.gz
+            sha256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+          - name: linux-arm64
+            runs-on: ubuntu-22.04-arm
+            blood: linux-arm64.tar.gz
+            sha256: 657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
+          - name: macos-arm64
+            runs-on: macos-15
+            blood: macos-arm64.tar.gz
+            sha256: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download Blood
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "blood-${{ matrix.blood }}" \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-${{ matrix.blood }}"
+          echo "${{ matrix.sha256 }}  blood-${{ matrix.blood }}" | (sha256sum --check 2>/dev/null || shasum -a 256 --check)
+          mkdir blood
+          case "${{ matrix.blood }}" in
+            *.zip) 7z x -y -oblood "blood-${{ matrix.blood }}" > /dev/null ;;
+            *) tar -xzf "blood-${{ matrix.blood }}" -C blood ;;
+          esac
+          dirname "$(find "$PWD/blood" -type f \( -name blood -o -name blood.exe \) | head -n 1)" > dir
+          if command -v cygpath > /dev/null; then cygpath -w "$(cat dir)" >> "$GITHUB_PATH"; else cat dir >> "$GITHUB_PATH"; fi
+
+      # The older Ubuntu makes programs that start on more systems, but its own clang is too
+      # old for Blood.
+      - name: Install clang
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm.asc > /dev/null
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-18 lld-18
+          echo "BLOOD_CC=$(command -v clang-18)" >> "$GITHUB_ENV"
+
+      - name: Build proximity
+        run: |
+          blood --version
+          blood build proximity.main --release -o "proximity${{ matrix.exe }}"
+
+      - name: Build proximity-pack
+        working-directory: packer
+        env:
+          # No Visual C++ runtime to install for this one.
+          RUSTFLAGS: ${{ matrix.name == 'windows-x64' && '-Ctarget-feature=+crt-static' || '' }}
+        run: |
+          cargo build --release --locked
+          cp "target/release/proximity-pack${{ matrix.exe }}" ..
+
+      - name: Try them
+        run: |
+          node tests/bundling.mjs "./proximity${{ matrix.exe }}"
+          npm install --prefix "$RUNNER_TEMP/ts" --no-audit --no-fund --ignore-scripts typescript@6.0.3
+          node tests/types.mjs "./proximity${{ matrix.exe }}" "$RUNNER_TEMP/ts/node_modules/typescript"
+
+      - name: Put them together
+        run: |
+          mkdir out
+          files="proximity${{ matrix.exe }} proximity-pack${{ matrix.exe }} README.md README.ru.md LICENSE"
+          if [ "${{ matrix.name }}" = windows-x64 ]; then 7z a "out/proximity-${{ matrix.name }}.zip" $files > /dev/null
+          else tar -czf "out/proximity-${{ matrix.name }}.tar.gz" $files; fi
+          ls -l out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          sha256sum proximity-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Proximity ${GITHUB_REF_NAME#v}" --notes-file SHA256SUMS.txt *

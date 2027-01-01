@@ -1,5 +1,5 @@
 /// `URL` and `URLSearchParams`.
-namespace orbita
+namespace proximity
 
 /// Whether `url` names its own protocol, as `https://a.b` does.
 fn is_absolute(url: str) -> bool {

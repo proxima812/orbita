@@ -1219,22 +1219,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "orbita-pack"
-version = "0.4.0-alpha"
-dependencies = [
- "brotli",
- "flate2",
- "lightningcss",
- "rolldown",
- "rolldown_common",
- "rolldown_error",
- "serde",
- "serde_json",
- "tokio",
- "xxhash-rust",
-]
-
-[[package]]
 name = "outref"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1979,6 +1963,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "proximity-pack"
+version = "0.4.0-alpha"
+dependencies = [
+ "brotli",
+ "flate2",
+ "lightningcss",
+ "rolldown",
+ "rolldown_common",
+ "rolldown_error",
+ "serde",
+ "serde_json",
+ "tokio",
+ "xxhash-rust",
 ]
 
 [[package]]

@@ -1,20 +1,20 @@
-/// The command line: `orbita new`, `orbita dev`, `orbita build` and `orbita check`.
-namespace orbita
+/// The command line: `proximity new`, `proximity dev`, `proximity build` and `proximity check`.
+namespace proximity
 
-const HELP: str = "orbita $VERSION - a static site engine written in Blood
+const HELP: str = "proximity $VERSION - a static site engine written in Blood
 Alpha: file formats and settings can change between versions.
 
 Usage:
-  orbita new <folder>        Create a small site to start from
-  orbita dev [folder]        Preview the site and reload it on every change
-  orbita build [folder]      Write the finished site to dist/
-  orbita check [folder]      Look for mistakes in every component, without building
-  orbita types [folder]      Write the types that editors read, which the others do as well
+  proximity new <folder>        Create a small site to start from
+  proximity dev [folder]        Preview the site and reload it on every change
+  proximity build [folder]      Write the finished site to dist/
+  proximity check [folder]      Look for mistakes in every component, without building
+  proximity types [folder]      Write the types that editors read, which the others do as well
 
 Options:
-  --port <number>            Port for `dev` (4321, or `server.port` of the settings)
-  -h, --help                 Show this help
-  -v, --version              Show the version
+  --port <number>               Port for `dev` (4321, or `server.port` of the settings)
+  -h, --help                    Show this help
+  -v, --version                 Show the version
 "
 
 struct Args { command: str = "", folder: str = ".", port: u16 = 0, problem: str = "" }
@@ -39,7 +39,7 @@ fn read_args(words: Vec<str>) -> Args {
     if a.command == "" { a.command = if plain.len() > 0 { plain[0].clone() } else { "help" } }
     if plain.len() > 1 { a.folder = plain[1].replace("\\", "/") }
     if plain.len() > 2 { a.problem = "unexpected argument ${plain[2]}" }
-    if a.command == "new" && plain.len() < 2 { a.problem = "`orbita new` needs the name of a folder" }
+    if a.command == "new" && plain.len() < 2 { a.problem = "`proximity new` needs the name of a folder" }
     a
 }
 
@@ -96,7 +96,7 @@ fn run_dev(folder: str, asked: u16) -> u8 needs { std.sys.Fs, std.sys.Clock, std
         say("error: there are no pages in `$folder/src/pages`")
         return 1
     }
-    say("orbita $VERSION\n\n  http://localhost:$port\n\nPress Ctrl+C to stop.\n")
+    say("proximity $VERSION\n\n  http://localhost:$port\n\nPress Ctrl+C to stop.\n")
     refresh_types(folder)
     provide { Preview(folder.clone(), find_packer()) } {
         http.serve(port) catch {
@@ -154,7 +154,7 @@ fn run_new(folder: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     }
     refresh_types(folder)
     for f in made { say("  $folder/$f") }
-    say("\nNext:\n  orbita dev $folder")
+    say("\nNext:\n  proximity dev $folder")
     0
 }
 
@@ -167,7 +167,7 @@ pub fn main() -> u8 {
         }
         match a.command {
             "help" => { say(HELP); 0 }
-            "version" => { say("orbita $VERSION"); 0 }
+            "version" => { say("proximity $VERSION"); 0 }
             "new" => run_new(a.folder)
             "dev" => run_dev(a.folder, a.port)
             "build" => run_build(a.folder)

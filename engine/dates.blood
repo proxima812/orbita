@@ -1,6 +1,6 @@
 /// Calendar arithmetic and date text. Everything is in UTC, so a build gives the same pages on
 /// every machine.
-namespace orbita
+namespace proximity
 
 const DAY_MS: f64 = 86_400_000.0
 

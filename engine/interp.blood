@@ -1,5 +1,5 @@
 /// The evaluator: walks the tree directly, one function per kind of construct.
-namespace orbita
+namespace proximity
 
 const MAX_CALLS: u64 = 220
 

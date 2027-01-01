@@ -1,6 +1,6 @@
 /// Numbers, dates and the order of words the way readers of a language expect them: what
 /// `Intl`, `toLocaleString` and `localeCompare` answer.
-namespace orbita
+namespace proximity
 
 /// `n` (zero or more) in plain decimal with at least `min` and at most `max` digits after the
 /// point, after moving the point `shift` places to the right. Halves round away from zero,

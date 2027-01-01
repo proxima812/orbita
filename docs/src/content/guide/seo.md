@@ -3,7 +3,7 @@ title: Search engines and assistants
 order: 7
 summary: What every page tells search engines, link previews and AI assistants, and how to change it.
 ---
-You can write a page with nothing but a heading and text. When the site is built, Orbita reads the finished page and adds what search engines and link previews expect to find in its head. Anything you wrote yourself stays as it is.
+You can write a page with nothing but a heading and text. When the site is built, Proximity reads the finished page and adds what search engines and link previews expect to find in its head. Anything you wrote yourself stays as it is.
 
 ## What is added
 
@@ -39,7 +39,7 @@ Astro.seo({
 ---
 ```
 
-It also takes `type`, `author`, `published`, `modified`, `canonical`, `noindex` and `faq`. When a page and its layout both say something, the page wins, so a layout can give defaults. A name Orbita does not know stops the build.
+It also takes `type`, `author`, `published`, `modified`, `canonical`, `noindex` and `faq`. When a page and its layout both say something, the page wins, so a layout can give defaults. A name Proximity does not know stops the build.
 
 `faq` describes questions and answers that are on the page:
 
@@ -51,7 +51,7 @@ Astro.seo({ faq });
 {faq.map(([question, answer]) => <><h2>{question}</h2><p>{answer}</p></>)}
 ```
 
-To write structured data of your own, put a `<script type="application/ld+json">` on the page. Orbita then adds none to it.
+To write structured data of your own, put a `<script type="application/ld+json">` on the page. Proximity then adds none to it.
 
 ## For the whole site
 
@@ -68,7 +68,7 @@ export default defineConfig({
 });
 ```
 
-`titleTemplate` applies everywhere except the home page, and only to titles that Orbita writes. `seo: false` switches all of this off, and pages come out exactly as you wrote them.
+`titleTemplate` applies everywhere except the home page, and only to titles that Proximity writes. `seo: false` switches all of this off, and pages come out exactly as you wrote them.
 
 ## llms.txt
 

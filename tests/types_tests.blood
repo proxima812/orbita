@@ -1,9 +1,9 @@
 /// Short names for imports, collections with a schema, and the types written for editors.
-namespace orbita
+namespace proximity
 
 fn with_alias(alias: str, spec: str) -> str {
     built([
-        ("orbita.config.ts", "export default { alias: $alias }"),
+        ("proximity.config.ts", "export default { alias: $alias }"),
         ("src/components/ui/Icon.ao", "icon"),
         ("src/components/ui/icons/Star.ao", "star"),
         ("src/lib/site.ts", "export default 'site'"),
@@ -36,7 +36,7 @@ test "every folder in src has a short name, and the settings change them" {
 
 fn with_schema(schema: str, entry: str) -> str {
     built([
-        ("orbita.config.ts", "export default { collections: { c: $schema } }"),
+        ("proximity.config.ts", "export default { collections: { c: $schema } }"),
         ("src/content/c/a.md", "---\n$entry\n---\nx"),
         ("src/pages/index.ao", "---\nimport { getCollection } from 'astro:content';\nconst [a] = await getCollection('c');\n---\n{JSON.stringify(a.data)}"),
     ], "index.html")
@@ -67,7 +67,7 @@ test "collections are checked against their schema" {
 
 test "dates in data files become dates when the schema says so" {
     let files: Vec<(str, str)> = [
-        ("orbita.config.ts", "export default { collections: { c: { d: 'date' } } }"),
+        ("proximity.config.ts", "export default { collections: { c: { d: 'date' } } }"),
         ("src/content/c/a.json", "{ \"d\": \"2026-01-02\" }"),
         ("src/pages/index.ao", "---\nimport { getEntry } from 'astro:content';\nconst a = await getEntry('c', 'a');\n---\n{a.data.d.getFullYear() + 1}"),
     ]
@@ -96,9 +96,9 @@ test "components become TypeScript that means the same" {
         assert got.contains(c.1)
     }
     let page = typed_component("src/pages/blog/!id.ao", "---\nexport function getStaticPaths({ paginate }) { return [] }\n---\n<script>go()</script>") catch { Fault { .. } => [] }
-    assert page.len() == 2 && page[1].text.contains("go()") && page[1].path == ".orbita/types/src/pages/blog/!id.ao.script0.ts"
+    assert page.len() == 2 && page[1].text.contains("go()") && page[1].path == ".proximity/types/src/pages/blog/!id.ao.script0.ts"
     assert page[0].text.contains("PropsOf<typeof getStaticPaths>, { id: string }>")
-    assert page[0].text.contains("({ paginate }: import(\"orbita\").PathsOptions)")
+    assert page[0].text.contains("({ paginate }: import(\"proximity\").PathsOptions)")
 }
 
 test "places in the TypeScript lead back to the component" {

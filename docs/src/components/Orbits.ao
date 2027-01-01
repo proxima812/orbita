@@ -1,8 +1,11 @@
 ---
 // One planet per page of the guide, each a little further out than the last.
+interface Props { count: number }
 const { count } = Astro.props;
+// The last ring ends just inside the picture, however many there are.
+const step = 144 / Math.max(count - 1, 1);
 const rings = Array.from({ length: count }, (_, i) => {
-  const r = 46 + i * 24;
+  const r = 46 + i * step;
   const angle = i * 2.1 + 0.6;
   return { r, x: (200 + r * Math.cos(angle)).toFixed(1), y: (200 + r * Math.sin(angle)).toFixed(1), size: 5 + (i % 3) * 2 };
 });

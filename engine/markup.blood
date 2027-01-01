@@ -1,5 +1,5 @@
 /// The template half of a component: HTML with `{expressions}`, components and directives.
-namespace orbita
+namespace proximity
 
 /// A component file split into its parts. `body` holds markup nodes, `script` statements.
 pub struct Parsed {

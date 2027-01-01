@@ -1,6 +1,6 @@
 /// Runtime values and the heap they live on. A `Value` is a small `Copy` handle: text and
 /// objects sit in arenas on the `Vm`, so sharing a value never needs a reference count.
-namespace orbita
+namespace proximity
 
 /// Built-in objects and functions a script can name.
 @derive(Copy, Eq)
@@ -210,7 +210,7 @@ pub struct Config {
     /// Styles this small are cheaper inside the page than as a request of their own.
     pub inline_css: u64 = 4096
     pub highlight: bool = true
-    /// Whether `orbita-pack` is there to finish the site.
+    /// Whether `proximity-pack` is there to finish the site.
     pub pack: bool = false
     pub minify_js: bool = true
     pub minify_css: bool = true

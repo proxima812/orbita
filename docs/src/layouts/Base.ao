@@ -14,7 +14,7 @@ const nav = [["/guide/start/", "Guide"], ["/#examples", "Examples"], ["/guide/di
   </head>
   <body>
     <header>
-      <a class="name" href={link("/")}>Orbita</a>
+      <a class="name" href={link("/")}>Proximity</a>
       <nav aria-label="Main">
         {nav.map(([to, text]) => <a href={link(to)} aria-current={here === link(to) ? "page" : undefined}>{text}</a>)}
         <a href={repo}>GitHub</a>

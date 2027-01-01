@@ -1,5 +1,5 @@
 /// Rendering a single component that imports nothing.
-namespace orbita
+namespace proximity
 
 /// The page `src` renders to, without its doctype, or the error.
 fn page(src: str) -> str {

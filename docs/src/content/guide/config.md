@@ -3,17 +3,17 @@ title: Settings and assets
 order: 6
 summary: The settings file, images and the environment.
 ---
-A site needs no settings at all. Before you publish it, tell Orbita its address in `orbita.config.ts`:
+A site needs no settings at all. Before you publish it, tell Proximity its address in `proximity.config.ts`:
 
 ```ts
-import { defineConfig } from "orbita/config";
+import { defineConfig } from "proximity/config";
 
 export default defineConfig({
   site: "https://example.com",
 });
 ```
 
-That is enough for a sitemap, a `robots.txt` and full addresses in `Astro.url`. The file can also be `orbita.config.js`, `.mjs` or `.json`. It is a normal script: it can import other files of the project, and it can export a function that receives `{ dev }` and returns the settings.
+That is enough for a sitemap, a `robots.txt` and full addresses in `Astro.url`. The file can also be `proximity.config.js`, `.mjs` or `.json`. It is a normal script: it can import other files of the project, and it can export a function that receives `{ dev }` and returns the settings.
 
 A setting with a wrong name or a wrong kind of value stops the build, and the message says which one it is and what you may have meant.
 

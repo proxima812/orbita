@@ -1,6 +1,6 @@
 /// What the entries of a collection hold. A schema in the settings is checked on every build;
 /// without one the fields are read off the entries themselves, for the editor only.
-namespace orbita
+namespace proximity
 
 /// One field: its kind is `string`, `number`, `boolean`, `date`, `any`, `choice`, `list` or `group`.
 pub struct Field {

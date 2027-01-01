@@ -1,10 +1,10 @@
 /// What the engine provides to components and settings, as TypeScript declarations.
-namespace orbita
+namespace proximity
 
-const ORBITA_TYPES: str = r###"// What Orbita provides. Made by Orbita, the same for every site.
+const PROXIMITY_TYPES: str = r###"// What Proximity provides. Made by Proximity, the same for every site.
 
-declare module "orbita" {
-  /** `Astro`, also known as `Orbita`, inside a component. */
+declare module "proximity" {
+  /** `Astro`, also known as `Proximity`, inside a component. */
   export interface AstroGlobal<Props = Record<string, any>, Params = Record<string, string | undefined>> {
     /** What the component was given. Declare `interface Props` to have it checked. */
     readonly props: Props;
@@ -100,7 +100,7 @@ declare module "orbita" {
     [name: string]: Field;
   }
 
-  export interface OrbitaConfig {
+  export interface ProximityConfig {
     /** The address of the finished site, such as `https://example.com`. */
     site?: string;
     /** The folder the site is published under, such as `/docs`. */
@@ -161,24 +161,24 @@ declare module "orbita" {
 }
 
 declare module "astro" {
-  import type * as orbita from "orbita";
-  export * from "orbita";
+  import type * as proximity from "proximity";
+  export * from "proximity";
   /** As the language server for `.astro` files asks for it: with the component itself in the middle. */
   export interface AstroGlobal<Props = Record<string, any>, Self = unknown, Params = Record<string, string | undefined>>
-    extends orbita.AstroGlobal<Props, Params> {}
+    extends proximity.AstroGlobal<Props, Params> {}
 }
 
-declare module "orbita/config" {
-  import type { OrbitaConfig } from "orbita";
-  export type { OrbitaConfig };
-  type Settings = OrbitaConfig | ((about: { dev: boolean }) => OrbitaConfig);
+declare module "proximity/config" {
+  import type { ProximityConfig } from "proximity";
+  export type { ProximityConfig };
+  type Settings = ProximityConfig | ((about: { dev: boolean }) => ProximityConfig);
   export function defineConfig<const T extends Settings>(settings: T): T;
 }
 declare module "astro/config" {
-  export * from "orbita/config";
+  export * from "proximity/config";
 }
 
-declare module "orbita:content" {
+declare module "proximity:content" {
   /** The collections of this site and what their entries hold. */
   export interface Collections {}
   export type CollectionKey = keyof Collections;
@@ -204,11 +204,11 @@ declare module "orbita:content" {
   export function render(entry: CollectionEntry<CollectionKey>): Promise<{ Content: (props: {}) => any; headings: Heading[] }>;
 }
 declare module "astro:content" {
-  export * from "orbita:content";
+  export * from "proximity:content";
 }
 
-declare module "orbita:assets" {
-  import type { ImageFile } from "orbita";
+declare module "proximity:assets" {
+  import type { ImageFile } from "proximity";
   export function Image(props: {
     src: string | ImageFile;
     /** What the picture shows, or `""` when it is only decoration. */
@@ -220,20 +220,20 @@ declare module "orbita:assets" {
   }): any;
 }
 declare module "astro:assets" {
-  export * from "orbita:assets";
+  export * from "proximity:assets";
 }
 
-declare module "orbita:components" {
+declare module "proximity:components" {
   export function Code(props: { code: string; lang?: string; [attribute: string]: any }): any;
 }
 declare module "astro:components" {
-  export * from "orbita:components";
+  export * from "proximity:components";
 }
 
 declare module "*.md" {
   export const Content: (props: {}) => any;
   export const frontmatter: Record<string, any>;
-  export const headings: import("orbita:content").Heading[];
+  export const headings: import("proximity:content").Heading[];
   export default Content;
 }
 declare module "*.css" {}

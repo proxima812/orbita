@@ -1,12 +1,12 @@
-import { defineConfig } from "orbita/config";
+import { defineConfig } from "proximity/config";
 
 export default defineConfig({
   site: "https://proxima812.github.io",
-  base: "/orbita",
+  base: "/proximity",
   lang: "en",
   seo: {
-    name: "Orbita",
-    titleTemplate: "%s | Orbita",
+    name: "Proximity",
+    titleTemplate: "%s | Proximity",
     description: "A static site engine written in Blood.",
     image: "/preview.png",
   },

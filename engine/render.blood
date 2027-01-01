@@ -1,5 +1,5 @@
 /// Writes markup: elements, components, slots, islands and everything a page needs around them.
-namespace orbita
+namespace proximity
 
 /// Attributes in the order they were written; a later one replaces an earlier one.
 pub struct Attrs { names: Vec<str>, vals: Vec<Value> }
@@ -440,7 +440,7 @@ fn Vm.astro_object(mut vm: Vm, unit: u32, props: Value, slots: Value) -> Value {
     vm.put_str(o, "params", vm.page.params)
     vm.put_str(o, "url", vm.page.url)
     vm.put_str(o, "site", vm.site_url())
-    let generator = vm.str("Orbita v$VERSION")
+    let generator = vm.str("Proximity v$VERSION")
     vm.put_str(o, "generator", generator)
     vm.put_str(o, "redirect", .Native(.Redirect))
     vm.put_str(o, "seo", .Native(.Seo))
@@ -464,7 +464,7 @@ pub fn Vm.render_unit(mut vm: Vm, unit: u32, props: Value, slots: Value, pos: u3
     vm.declare(scope, vm.unit_name, .Num(unit.to_f64()), false)
     vm.declare(scope, vm.slots_name, slots, false)
     let astro = vm.astro_object(unit, props, slots)
-    for name in ["Astro", "Orbita"] {
+    for name in ["Astro", "Proximity"] {
         let id = vm.a.intern(name)
         vm.declare(scope, id, astro, false)
     }
@@ -583,7 +583,7 @@ fn Vm.render_markdown_page(mut vm: Vm, unit: u32, mut out: std.bytes.Bytes) fail
 
 /// Starts islands: loads each element's module when its moment comes and calls its default
 /// export with the element and its props.
-const ISLANDS_JS: str = "const go=async e=>{const m=await import(e.dataset.module);await m.default(e,JSON.parse(e.dataset.props||'{}'));e.dataset.ready=''};for(const e of document.querySelectorAll('[data-island]')){const w=e.dataset.island,r=()=>go(e).catch(x=>console.error('[orbita] island failed',e,x));if(w==='idle')(window.requestIdleCallback||setTimeout)(r);else if(w==='visible'){const o=new IntersectionObserver(s=>{if(s.some(i=>i.isIntersecting)){o.disconnect();r()}});o.observe(e)}else if(w==='media'){const q=matchMedia(e.dataset.media);q.matches?r():q.addEventListener('change',r,{once:true})}else r()}"
+const ISLANDS_JS: str = "const go=async e=>{const m=await import(e.dataset.module);await m.default(e,JSON.parse(e.dataset.props||'{}'));e.dataset.ready=''};for(const e of document.querySelectorAll('[data-island]')){const w=e.dataset.island,r=()=>go(e).catch(x=>console.error('[proximity] island failed',e,x));if(w==='idle')(window.requestIdleCallback||setTimeout)(r);else if(w==='visible'){const o=new IntersectionObserver(s=>{if(s.some(i=>i.isIntersecting)){o.disconnect();r()}});o.observe(e)}else if(w==='media'){const q=matchMedia(e.dataset.media);q.matches?r():q.addEventListener('change',r,{once:true})}else r()}"
 
 /// Gives `<html>` its language and `<head>` its first lines.
 fn opened(body: str, lang: str, first: str) -> str {

@@ -1,6 +1,6 @@
 /// Tokens, produced one at a time so the parser can switch between script, template literals,
 /// regular expressions and markup at any byte.
-namespace orbita
+namespace proximity
 
 @derive(Copy, Eq)
 pub enum Tk { Eof, Word, Num, Str, Tick, Punct, Private }

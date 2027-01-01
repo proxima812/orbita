@@ -1,7 +1,7 @@
-/// Scripts that need bundling, and the program that does it. `orbita-pack` is a separate program
+/// Scripts that need bundling, and the program that does it. `proximity-pack` is a separate program
 /// next to this one: it bundles what the browser runs and shrinks the finished site. Without it
 /// sites still build, as long as their scripts are plain files the browser can read.
-namespace orbita
+namespace proximity
 
 /// A script that pages load, by the key that stands in them until it is bundled.
 pub struct PageScript {
@@ -13,27 +13,27 @@ pub struct PageScript {
     pub from: str
 }
 
-/// A finished site, or a page of a preview, that is waiting for `orbita-pack`.
+/// A finished site, or a page of a preview, that is waiting for `proximity-pack`.
 pub struct Packing {
     /// The folder it is in.
     pub dir: str
-    /// What `orbita-pack` is asked to do, as JSON; empty when there is nothing to do.
+    /// What `proximity-pack` is asked to do, as JSON; empty when there is nothing to do.
     pub request: str
 }
 
-/// What `orbita-pack` answered.
+/// What `proximity-pack` answered.
 pub struct Packed {
     pub warnings: Vec<str>
     pub scripts: u64
     pub script_bytes: u64
 }
 
-const WITHOUT: str = "needs `orbita-pack`, the program that bundles scripts; put it next to `orbita`"
+const WITHOUT: str = "needs `proximity-pack`, the program that bundles scripts; put it next to `proximity`"
 
 /// The key for a script file or for code from a component, the same one every time.
 fn Vm.script_key(mut vm: Vm, file: str, code: str, from: str) -> str {
     for s in vm.scripts { if s.file == file && s.code == code && s.from == from { return s.key.clone() } }
-    let key = "orbita:script:${vm.scripts.len()}"
+    let key = "proximity:script:${vm.scripts.len()}"
     vm.scripts.push(PageScript { key: key.clone(), file: file.clone(), code: code.clone(), from: from.clone() })
     key
 }
@@ -122,31 +122,31 @@ pub fn Vm.pack_request(mut vm: Vm, dir: str, pages: Vec<str>, styles: Vec<str>) 
     vm.json_text(o, "", 0)?
 }
 
-/// Where `orbita-pack` is, or empty when there is none.
+/// Where `proximity-pack` is, or empty when there is none.
 pub fn find_packer() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let said = std.sys.Env.var("ORBITA_PACK") ?? ""
+    let said = std.sys.Env.var("PROXIMITY_PACK") ?? ""
     if said != "" { return said }
     let me = (std.sys.Process.self_path() catch { std.sys.IoError { .. } => return "" }).replace("\\", "/")
-    for name in ["orbita-pack", "orbita-pack.exe"] {
+    for name in ["proximity-pack", "proximity-pack.exe"] {
         let path = "${dir_of(me)}/$name"
         if (std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { return path }
     }
     ""
 }
 
-/// Has `orbita-pack` do what is asked of it.
+/// Has `proximity-pack` do what is asked of it.
 pub fn pack(packer: str, root: str, p: Packing) -> Packed needs { std.sys.Fs, std.sys.Process } fails { Failure } {
-    let ask = "${p.dir}/.orbita-pack.json"
+    let ask = "${p.dir}/.proximity-pack.json"
     std.sys.Fs.write(ask, std.bytes.of_str(p.request)) catch { std.sys.IoError { .. } => fail Failure { msg: "cannot write into `${p.dir}`", place: .None } }
     let c = std.sys.command(packer)
     c.args = [ask.clone()]
     let out = std.sys.run_bytes(c, 16_000_000) catch { std.sys.IoError { .. } => fail Failure { msg: "cannot start `$packer`", place: .None } }
     std.sys.Fs.remove(ask) catch { std.sys.IoError { .. } => () }
     if out.stdout.len() == 0 {
-        fail Failure { msg: "`$packer` stopped without an answer (${std.text.show(out.status)}); is it the one that came with orbita $VERSION?\n${std.text.from_utf8_lossy(out.stderr).trim()}", place: .None }
+        fail Failure { msg: "`$packer` stopped without an answer (${std.text.show(out.status)}); is it the one that came with proximity $VERSION?\n${std.text.from_utf8_lossy(out.stderr).trim()}", place: .None }
     }
     let vm = Vm.new(Config {})
-    let v = vm.parse_json("orbita-pack", std.text.from_utf8_lossy(out.stdout)) catch { Fault { msg, .. } => fail Failure { msg: "`$packer` answered something else: $msg", place: .None } }
+    let v = vm.parse_json("proximity-pack", std.text.from_utf8_lossy(out.stdout)) catch { Fault { msg, .. } => fail Failure { msg: "`$packer` answered something else: $msg", place: .None } }
     let problem = vm.option(v, "error")
     if problem != "" {
         let path = vm.option(v, "file")

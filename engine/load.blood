@@ -1,8 +1,8 @@
 /// Reads source files and links their imports. Everything a page can need is loaded before it
 /// runs, so rendering itself never touches the disk.
-namespace orbita
+namespace proximity
 
-pub const VERSION: str = "0.3.0-alpha"
+pub const VERSION: str = "0.4.0-alpha"
 
 /// The folder part of a `/`-separated path.
 pub fn dir_of(path: str) -> str { path[0..(std.text.rfind(path, "/") ?? 0)].clone() }
@@ -260,13 +260,13 @@ fn Vm.link(mut vm: Vm, id: u32, path: str) needs { std.sys.Fs } fails { Fault } 
 /// The exports of whatever `spec` names, as an object.
 fn Vm.import_value(mut vm: Vm, id: u32, path: str, spec: str, pos: u32) -> Value needs { std.sys.Fs } fails { Fault } {
     let natives: Vec<(str, Native)> = match spec {
-        "astro:content" | "orbita:content" => {
+        "astro:content" | "proximity:content" => {
             vm.load_content()?
             [("getCollection", .GetCollection), ("getEntry", .GetEntry), ("render", .RenderEntry), ("defineCollection", .Identity)]
         }
-        "orbita/config" | "astro/config" => [("defineConfig", .Identity)]
-        "astro:assets" | "orbita:assets" => [("Image", .Image)]
-        "astro:components" | "orbita:components" => [("Code", .Code)]
+        "proximity/config" | "astro/config" => [("defineConfig", .Identity)]
+        "astro:assets" | "proximity:assets" => [("Image", .Image)]
+        "astro:components" | "proximity:components" => [("Code", .Code)]
         _ => []
     }
     if natives.len() > 0 {

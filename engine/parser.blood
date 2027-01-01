@@ -1,6 +1,6 @@
 /// Statements and expressions: modern JavaScript as people write it in page frontmatter, with
 /// TypeScript annotations read and dropped.
-namespace orbita
+namespace proximity
 
 const MAX_NESTING: u64 = 160
 

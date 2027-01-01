@@ -1,15 +1,19 @@
 // Builds a small site whose scripts need bundling, and looks at every file that comes out.
-//   node tests/bundling.mjs ./orbita
+//   node tests/bundling.mjs ./proximity
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { gunzipSync, brotliDecompressSync } from "node:zlib";
 
-const orbita = resolve(process.argv[2] ?? "./orbita");
-const site = mkdtempSync(join(tmpdir(), "orbita-"));
+const proximity = resolve(process.argv[2] ?? "./proximity");
+const folder = mkdtempSync(join(tmpdir(), "proximity-"));
+// The site is reached through a link, as it is in the temporary folder of macOS.
+const site = join(folder, "site");
+mkdirSync(join(folder, "real"));
+symlinkSync(join(folder, "real"), site, "junction");
 const files = {
-  "orbita.config.ts": `import { defineConfig } from "orbita/config";
+  "proximity.config.ts": `import { defineConfig } from "proximity/config";
 export default defineConfig({ base: "/docs", env: { LIMIT: 3 }, alias: { "@lib": "src/lib" }, build: { compress: true, inlineScripts: 400 } });`,
   "node_modules/tiny/package.json": `{"name":"tiny","version":"1.0.0","type":"module","exports":{".":"./i.js","./s.css":"./s.css"}}`,
   "node_modules/tiny/i.js": `export const loud = (s) => s.toUpperCase(); export const unused = () => "UNUSED";
@@ -69,17 +73,18 @@ const check = (what, ok) => {
 };
 const read = (name) => readFileSync(join(site, "dist", name), "utf8");
 const build = () => {
-  try { return execFileSync(orbita, ["build", site], { encoding: "utf8", stdio: "pipe" }); } catch (e) { return e.stderr + e.stdout; }
+  try { return execFileSync(proximity, ["build", site], { encoding: "utf8", stdio: "pipe" }); } catch (e) { return e.stderr + e.stdout; }
 };
 
 const said = build();
+if (!existsSync(join(site, "dist/index.html"))) { console.log(`The site was not built:\n${said}`); process.exit(1); }
 const page = read("index.html");
 const names = readdirSync(join(site, "dist/_assets"));
 const script = (start) => names.find((n) => n.startsWith(start + ".") && n.endsWith(".js"));
 const scripts = names.filter((n) => n.endsWith(".js")).map((n) => read(`_assets/${n}`)).join("\n");
 
 check("the build says nothing is wrong", !/error|warning/i.test(said));
-check("no key is left in the page", !page.includes("orbita:script"));
+check("no key is left in the page", !page.includes("proximity:script"));
 check("islands point at hashed files", page.includes(`data-module="/docs/_assets/${script("a")}"`) && page.includes(`data-module="/docs/_assets/${script("b")}"`));
 check("a path of the finished site is kept", page.includes(`data-module="/plain.js"`) && read("plain.js") === files["public/plain.js"]);
 check("a script that starts at once is announced", page.includes(`<link rel="modulepreload" href="/docs/_assets/${script("a")}">`));
@@ -107,7 +112,7 @@ check("and so is one in a component", /src\/Widget\.ao:5:\d+/.test(build()));
 write("src/Widget.ao", files["src/Widget.ao"]);
 
 const port = 4300 + Math.floor(Math.random() * 600);
-const dev = spawn(orbita, ["dev", site, "--port", String(port)], { stdio: "ignore" });
+const dev = spawn(proximity, ["dev", site, "--port", String(port)], { stdio: "ignore" });
 try {
   const get = async (path) => {
     for (let i = 0; i < 40; i++) {
@@ -128,6 +133,6 @@ try {
 }
 
 await new Promise((r) => setTimeout(r, 300));
-if (process.env.KEEP) console.log(site); else rmSync(site, { recursive: true, force: true });
+if (process.env.KEEP) console.log(site); else rmSync(folder, { recursive: true, force: true });
 console.log(wrong ? `${wrong} wrong` : "all right");
 process.exit(wrong ? 1 : 0);

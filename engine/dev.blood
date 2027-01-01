@@ -1,11 +1,11 @@
 /// The preview server: renders on request, reloads the browser when a file changes and shows
 /// errors in place of the page.
-namespace orbita
+namespace proximity
 
-const VERSION_PATH: str = "/__orbita/version"
+const VERSION_PATH: str = "/__proximity/version"
 
 /// Asks for the version every half second and reloads when it changes.
-const RELOAD_JS: str = "<script>(function(){let v;setInterval(async()=>{try{const n=await(await fetch('/__orbita/version')).text();if(v&&n!==v)location.reload();v=n}catch{}},500)})()</script>"
+const RELOAD_JS: str = "<script>(function(){let v;setInterval(async()=>{try{const n=await(await fetch('/__proximity/version')).text();if(v&&n!==v)location.reload();v=n}catch{}},500)})()</script>"
 
 /// A number that changes whenever a file of the site does.
 pub fn site_version(root: str) -> str needs { std.sys.Fs } {

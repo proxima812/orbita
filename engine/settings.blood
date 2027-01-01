@@ -1,8 +1,8 @@
-/// The settings file: `orbita.config.ts`, `.js`, `.mjs` or `.json`. Every setting is optional,
+/// The settings file: `proximity.config.ts`, `.js`, `.mjs` or `.json`. Every setting is optional,
 /// and every one that is there is checked, so a typing mistake never passes in silence.
-namespace orbita
+namespace proximity
 
-const CONFIG_FILES: [str; 4] = ["orbita.config.ts", "orbita.config.js", "orbita.config.mjs", "orbita.config.json"]
+const CONFIG_FILES: [str; 4] = ["proximity.config.ts", "proximity.config.js", "proximity.config.mjs", "proximity.config.json"]
 
 /// Each setting and what it may be: `text`, `bool`, `number`, `list` (of text), `map` (from
 /// names to text, numbers or switches), `names` (from names to paths, or `false`), `schema` or `group` (settings of its own, named below it).
@@ -52,6 +52,13 @@ const SETTINGS: [(str, str); 39] = [
 pub fn config_file(root: str) -> Option<str> needs { std.sys.Fs } fails { Failure } {
     let found: Vec<str> = []
     for name in CONFIG_FILES { if (std.sys.Fs.exists(under(root, name)) catch { std.sys.IoError { .. } => false }) { found.push(name.clone()) } }
+    // Proximity was called Orbita until 0.4. Settings nobody reads are worse than an error.
+    if found.len() == 0 {
+        for name in CONFIG_FILES {
+            let old = name.replace("proximity", "orbita")
+            if std.sys.Fs.exists(under(root, old)) catch { std.sys.IoError { .. } => false } { fail Failure { msg: "Orbita is now called Proximity: rename `$old` to `$name`, and `orbita/config` in it to `proximity/config`", place: .None } }
+        }
+    }
     if found.len() > 1 { fail Failure { msg: "`${found[0]}` and `${found[1]}` are both settings of this site; remove one of them", place: .None } }
     if found.len() == 0 { .None } else { .Some(found[0].clone()) }
 }

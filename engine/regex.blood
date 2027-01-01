@@ -1,5 +1,5 @@
 /// Regular expressions and the text methods that take them.
-namespace orbita
+namespace proximity
 
 /// A compiled expression, kept so that a literal inside a loop compiles once.
 pub struct Pattern {

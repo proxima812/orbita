@@ -1,7 +1,7 @@
-//! Finishes a site that Orbita has written: bundles the scripts its pages ask for, shrinks
+//! Finishes a site that Proximity has written: bundles the scripts its pages ask for, shrinks
 //! scripts, styles and pages, and can compress the result.
 //!
-//! `orbita-pack <request.json>` reads what to do from the file, changes the folder named in it
+//! `proximity-pack <request.json>` reads what to do from the file, changes the folder named in it
 //! and answers with one line of JSON. The engine starts it; nobody needs to do so by hand.
 
 mod css;
@@ -139,9 +139,9 @@ struct Report {
 
 fn main() {
     let report = match std::env::args().nth(1).as_deref() {
-        Some("--version") => return println!("orbita-pack {}", env!("CARGO_PKG_VERSION")),
+        Some("--version") => return println!("proximity-pack {}", env!("CARGO_PKG_VERSION")),
         Some(path) => run(Path::new(path)).unwrap_or_else(failed),
-        None => Report { error: "orbita-pack is started by `orbita build`".into(), ..Default::default() },
+        None => Report { error: "proximity-pack is started by `proximity build`".into(), ..Default::default() },
     };
     println!("{}", serde_json::to_string(&report).expect("a report is plain data"));
     std::process::exit(if report.ok { 0 } else { 1 });
@@ -155,7 +155,7 @@ fn run(path: &Path) -> Result<Report, Problem> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read the request: {e}"))?;
     let mut request: Request = serde_json::from_str(&text).map_err(|e| format!("the request is not understood: {e}"))?;
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
-    request.root = here.join(&request.root);
+    request.root = scripts::real(&here.join(&request.root));
     request.dir = here.join(&request.dir);
     let request = Arc::new(request);
 
