@@ -1,0 +1,87 @@
+/// What pages say to search engines, link previews and assistants.
+namespace orbita
+
+const LONG: str = "Orbita writes whole sites from components, Markdown and plain data, without a runtime."
+
+test "a page gets what it lacks and keeps what it has" {
+    let bare = site_file([("src/pages/index.ao", "<html><head></head><body><header>x</header><h1>Hello &amp; you</h1><p>$LONG</p></body></html>")], "index.html", true)
+    assert bare.contains("<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    assert bare.contains("<title>Hello &amp; you</title>")
+    assert bare.contains("<meta name=\"description\" content=\"$LONG\">")
+    assert bare.contains("<meta property=\"og:title\" content=\"Hello &amp; you\">")
+    assert !bare.contains("canonical") && !bare.contains("og:url") && !bare.contains("ld+json")
+    let own = "<html><head><meta charset=\"utf-8\"><meta name='description' content='Mine'><meta content=\"T\" property=\"og:title\"><title>Own</title></head><body><h1>Other</h1></body></html>"
+    let kept = site_file([("src/pages/index.ao", own)], "index.html", true)
+    assert kept.split("<title>").len() == 2 && kept.contains("<title>Own</title>")
+    assert kept.split("charset").len() == 2 && kept.split("name=\"description\"").len() == 2
+    assert kept.contains("<meta property=\"og:description\" content=\"Mine\">") && kept.split("og:title").len() == 2
+    // Without a head, and with only a header.
+    let loose = site_file([("src/pages/index.ao", "<header>h</header><h1>A</h1>")], "index.html", true)
+    assert loose.starts_with("<!DOCTYPE html>\n<meta charset=\"utf-8\"><meta name=\"viewport\"") && loose.contains("<title>A</title>")
+    assert site_file([("orbita.config.ts", "export default { seo: false, lang: 'tt' }"), ("src/pages/index.ao", "<html><head></head><body>x</body></html>")], "index.html", true) == "<!DOCTYPE html>\n<html lang=\"tt\"><head></head><body>x</body></html>\n"
+}
+
+test "a description comes from the content, not from the footer" {
+    let foot = "<footer><p>$LONG</p></footer>"
+    assert !site_file([("src/pages/index.ao", "<main><h1>A</h1><p>Short.</p></main>$foot")], "index.html", true).contains("name=\"description\"")
+    assert !site_file([("src/pages/index.ao", "<h1>A</h1>$foot")], "index.html", true).contains("name=\"description\"")
+    let long = site_file([("src/pages/index.ao", "<main><p>${LONG.repeat(3)}</p></main>")], "index.html", true)
+    assert long.contains("without a runtime.Orbita writes whole sites from components, Markdown and plain data…\">")
+}
+
+test "Astro.seo and the settings" {
+    let config = ("orbita.config.ts", "export default { site: 'https://ex.com', base: '/docs', seo: { name: 'Ex', titleTemplate: '%s · Ex', image: '/cover.png', twitter: '@ex', author: 'Ann', organization: { name: 'Ex Ltd', logo: '/logo.svg', sameAs: ['https://a.b'] } } }")
+    let about = "---\nAstro.seo({ title: 'About', description: 'Who <we> are', published: new Date('2026-01-02'), faq: [['Why?', 'Because </script>']] });\nOrbita.seo({ image: '/me.png' });\n---\n<html><head></head><body><h1>x</h1></body></html>"
+    let files: Vec<(str, str)> = [config.clone(), ("src/pages/index.ao", "<h1>Home</h1>"), ("src/pages/about.ao", about), ("src/pages/404.ao", "<h1>Lost</h1>")]
+    let out = site_file(files, "about/index.html", true)
+    assert out.contains("<title>About · Ex</title>")
+    assert out.contains("<meta name=\"description\" content=\"Who &lt;we&gt; are\">")
+    assert out.contains("<link rel=\"canonical\" href=\"https://ex.com/docs/about/\">")
+    assert out.contains("<meta property=\"og:image\" content=\"https://ex.com/docs/me.png\">")
+    assert out.contains("<meta name=\"twitter:card\" content=\"summary_large_image\">")
+    assert out.contains("\"@type\":\"Article\"") && out.contains("\"datePublished\":\"2026-01-02T00:00:00.000Z\"") && out.contains("\"name\":\"Ann\"")
+    assert out.contains("\"@type\":\"FAQPage\"") && !out.contains("Because </script>")
+    assert out.contains("\"@type\":\"BreadcrumbList\"") && out.contains("\"item\":\"https://ex.com/docs/about/\"") && !out.contains("orbita:crumbs")
+    let home = site_file(files, "index.html", true)
+    assert home.contains("\"@type\":\"WebSite\"") && home.contains("\"@type\":\"Organization\"") && home.contains("https://ex.com/docs/logo.svg")
+    let both = site_file([config, ("src/Base.ao", "---\nAstro.seo({ title: 'Default', description: 'From the layout', author: undefined });\n---\n<html><head></head><body><slot /></body></html>"), ("src/pages/index.ao", "x"), ("src/pages/a.ao", "---\nimport Base from '../Base.ao';\nAstro.seo({ title: 'Page' });\n---\n<Base>x</Base>")], "a/index.html", true)
+    assert both.contains("<title>Page · Ex</title>") && both.contains("From the layout")
+    assert home.contains("<title>Home</title>") && !home.contains("orbita:crumbs")
+    let lost = site_file(files, "404.html", true)
+    assert lost.contains("<meta name=\"robots\" content=\"noindex\">") && !lost.contains("canonical")
+    assert site_file(files, "llms.txt", true) == "# Ex\n\n## Pages\n\n- [Home](https://ex.com/docs/)\n- [About](https://ex.com/docs/about/): Who <we> are\n" || site_file(files, "llms.txt", true) == "# Ex\n\n## Pages\n\n- [About](https://ex.com/docs/about/): Who <we> are\n- [Home](https://ex.com/docs/)\n"
+    let map = site_file(files, "sitemap.xml", true)
+    assert map.contains("<loc>https://ex.com/docs/about/</loc><lastmod>2026-01-02T00:00:00.000Z</lastmod>") && !map.contains("404")
+}
+
+test "Markdown and collection entries describe their pages" {
+    let post = "---\ntitle: First\nsummary: All about it\npubDate: 2026-03-04\n---\n$LONG"
+    let page = "---\nimport { getCollection, render } from 'orbita:content';\nexport async function getStaticPaths() { return (await getCollection('blog')).map((p) => ({ params: { id: p.id }, props: { p } })); }\nconst { Content } = await render(Astro.props.p);\n---\n<h1>Post</h1><Content />"
+    let list = "---\nimport { getCollection, render } from 'orbita:content';\nconst all = await getCollection('blog');\nconst shown = [];\nfor (const p of all) shown.push((await render(p)).Content);\n---\n<h1>All</h1>{shown.map((C) => <C />)}"
+    let files: Vec<(str, str)> = [
+        ("orbita.config.ts", "export default { site: 'https://ex.com' }"),
+        ("src/content/blog/a.md", post.clone()), ("src/content/blog/b.md", post.replace("First", "Second")),
+        ("src/pages/blog/!id.ao", page), ("src/pages/index.ao", list),
+        ("src/pages/plain.md", "---\ntitle: Plain\ndescription: Text\nnoindex: true\n---\n# Plain\n"),
+    ]
+    let a = site_file(files, "blog/a/index.html", true)
+    assert a.contains("<title>First</title>") && a.contains("content=\"All about it\"") && a.contains("article:published_time")
+    let all = site_file(files, "index.html", true)
+    assert all.contains("<title>All</title>") && !all.contains("article:")
+    let plain = site_file(files, "plain/index.html", true)
+    assert plain.contains("<title>Plain</title>") && plain.contains("noindex") && plain.contains("content=\"Text\"")
+    assert !site_file(files, "sitemap.xml", true).contains("/plain") && !site_file(files, "llms.txt", true).contains("/plain")
+}
+
+test "mistakes in what a page says are named" {
+    assert site_file([("src/pages/index.ao", "---\nAstro.seo({ titel: 'x' });\n---\nx")], "index.html", true).contains("does not know `titel`")
+    assert site_file([("src/pages/index.ao", "---\nAstro.seo('x');\n---\nx")], "index.html", true).contains("needs an object")
+    assert site_file([("orbita.config.ts", "export default { seo: { titleTemplate: 'x' } }"), ("src/pages/index.ao", "x")], "index.html", true).contains("`%s`")
+    assert site_file([("orbita.config.ts", "export default { seo: { nmae: 'x' } }"), ("src/pages/index.ao", "x")], "index.html", true).contains("seo.name")
+}
+
+fn info(url: str, title: str, move notes: Vec<str>) -> PageInfo { PageInfo { url: url.clone(), title: title.clone(), description: "", noindex: false, modified: "", notes } }
+
+test "the build says what is worth fixing" {
+    assert site_notes([info("/", "A", ["no <h1>"]), info("/b", "A", []), info("/c", "C", ["no <h1>"])]) == ["no <h1>: /, /c", "the same title as another page: /, /b"]
+}

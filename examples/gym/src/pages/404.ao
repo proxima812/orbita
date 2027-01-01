@@ -2,7 +2,7 @@
 import Page from "../layouts/Page.ao";
 import { link } from "../lib/wall";
 ---
-<Page title="Fell off | Overhang" description="This page does not exist.">
+<Page title="Fell off" description="This page does not exist.">
   <main><h1>You fell off</h1><p>There is no page here. <a href={link("/")}>Walk back to the wall</a>.</p></main>
 </Page>
 <style>

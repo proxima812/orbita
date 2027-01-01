@@ -2,7 +2,10 @@
 namespace orbita
 
 /// Builds the given files and answers the text of one output file, or the error.
-fn built(files: Vec<(str, str)>, want: str) -> str {
+fn built(files: Vec<(str, str)>, want: str) -> str { site_file(files, want, false) }
+
+/// The same, with what the engine adds for search engines when `seo` is set.
+fn site_file(files: Vec<(str, str)>, want: str, seo: bool) -> str {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         for f in files {
             let ok: Result<(), std.sys.IoError> = try {
@@ -11,7 +14,11 @@ fn built(files: Vec<(str, str)>, want: str) -> str {
             }
             assert ok is .Ok(_)
         }
-        let r: Result<Report, Failure> = try { build(read_config("site", false)?)? }
+        let r: Result<Report, Failure> = try {
+            let site = read_config("site", false)?
+            if !seo { site.seo.on = false }
+            build(move site)?
+        }
         match move r {
             .Ok(_) => std.sys.Fs.read_text("site/dist/$want") catch { _ => "(no such file)" }
             .Err(e) => "! ${std.text.show(e)}"

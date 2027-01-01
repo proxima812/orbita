@@ -1,6 +1,6 @@
 ---
 title: Compared with Astro
-order: 7
+order: 8
 summary: What carries over and what does not.
 ---
 Orbita borrows Astro's file format and its idea of islands. It is a separate program written from scratch, not a port, and it covers only part of what Astro does.
@@ -22,5 +22,7 @@ Orbita names its components `.ao`, and reads `.astro` files too. Component files
 ## Smaller differences
 
 Scripts run in an interpreter built into Orbita. Types are skipped, not checked. `await` has nothing to wait for, because every file is read before the page runs, so there is no `fetch`. Dates are always in UTC, and dates and numbers are formatted in English and Russian only. Asking for a time zone or an option that Orbita does not know stops the build with a message. The `length` of text counts whole characters, so an emoji counts as one.
+
+`Astro.seo` exists only here: Astro leaves the head of a page to you.
 
 Islands name a module in `client:module` instead of being components.

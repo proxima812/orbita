@@ -436,6 +436,7 @@ fn Vm.astro_object(mut vm: Vm, unit: u32, props: Value, slots: Value) -> Value {
     let generator = vm.str("Orbita v$VERSION")
     vm.put_str(o, "generator", generator)
     vm.put_str(o, "redirect", .Native(.Redirect))
+    vm.put_str(o, "seo", .Native(.Seo))
     let own = vm.new_obj(.Component(unit), [], [])
     vm.put_str(o, "self", own)
     let s = vm.plain()
@@ -509,10 +510,12 @@ pub struct Rendered {
     pub scripts: Vec<str>
     pub islands: bool
     pub redirect: str
+    pub lang: str
+    pub dressing: Dressing
 }
 
 /// Renders the page `unit` at the address `path`.
-pub fn Vm.render_page(mut vm: Vm, unit: u32, path: str, route: str, params: Value, props: Value) -> Rendered fails { Fault } {
+pub fn Vm.render_page(mut vm: Vm, unit: u32, path: str, route: str, params: Value, props: Value) -> Rendered needs { std.sys.Fs } fails { Fault } {
     vm.start_page(path, route, params)?
     let out = std.bytes.Bytes.new()
     let u = unit.to_u64()
@@ -522,6 +525,7 @@ pub fn Vm.render_page(mut vm: Vm, unit: u32, path: str, route: str, params: Valu
         vm.render_unit(unit, props, vm.plain(), 0, mut out)?
     }
     let body = out.into_str_lossy()
+    let dressing = vm.dress(body)?
     let page = std.mem.replace(mut vm.page, Page {})
     let order: Vec<(u32, u32)> = []
     for id in page.css { order.push((vm.units[id.to_u64()].order, id)) }
@@ -531,7 +535,7 @@ pub fn Vm.render_page(mut vm: Vm, unit: u32, path: str, route: str, params: Valu
         if css != "" { css.push("\n") }
         css.push(vm.units[o.1.to_u64()].css)
     }
-    Rendered { body, css, scripts: page.scripts.clone(), islands: page.islands, redirect: page.redirect.clone() }
+    Rendered { body, css, scripts: page.scripts.clone(), islands: page.islands, redirect: page.redirect.clone(), lang: vm.site.lang.clone(), dressing }
 }
 
 /// Forgets the previous page and sets the address of the next one.
@@ -550,9 +554,10 @@ fn Vm.render_markdown_page(mut vm: Vm, unit: u32, mut out: std.bytes.Bytes) fail
     let page = vm.units[u].page
     let layout = vm.units[u].layout
     let matter = vm.prop(vm.units[u].exports, "frontmatter")
+    vm.page.matter = matter
     if layout == NO_UNIT {
         let title = vm.prop(matter, "title")
-        out.push_str("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>")
+        out.push_str("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>")
         out.push_str(html.escape_text(if is_nullish(title) { "" } else { vm.text_of(title) }))
         out.push_str("</title></head><body>")
         out.push_str(vm.a.text(page))
@@ -573,13 +578,33 @@ fn Vm.render_markdown_page(mut vm: Vm, unit: u32, mut out: std.bytes.Bytes) fail
 /// export with the element and its props.
 const ISLANDS_JS: str = "const go=async e=>{const m=await import(e.dataset.module);await m.default(e,JSON.parse(e.dataset.props||'{}'));e.dataset.ready=''};for(const e of document.querySelectorAll('[data-island]')){const w=e.dataset.island,r=()=>go(e).catch(x=>console.error('[orbita] island failed',e,x));if(w==='idle')(window.requestIdleCallback||setTimeout)(r);else if(w==='visible'){const o=new IntersectionObserver(s=>{if(s.some(i=>i.isIntersecting)){o.disconnect();r()}});o.observe(e)}else if(w==='media'){const q=matchMedia(e.dataset.media);q.matches?r():q.addEventListener('change',r,{once:true})}else r()}"
 
-/// Assembles the document: `head` goes before `</head>`, scripts before `</body>`.
-pub fn assemble(page: Rendered, head: str) -> str {
+/// Gives `<html>` its language and `<head>` its first lines.
+fn opened(body: str, lang: str, first: str) -> str {
+    let out = body.clone()
+    if lang != "" && find_text(out, "<html", 0) is .Some(i) {
+        let end = find_text(out, ">", i) ?? i
+        if !out[i..end].contains(" lang=") { out = "${out[0..i + 5]} lang=\"${html.escape_attr(lang)}\"${out[i + 5..out.len()]}" }
+    }
+    if first != "" && head_tag(out) is .Some(i) {
+        if find_text(out, ">", i) is .Some(end) { out = "${out[0..end + 1]}$first${out[end + 1..out.len()]}" }
+    }
+    out
+}
+
+/// Where `<head>` begins; `<header>` begins the same way.
+fn head_tag(page: str) -> Option<u64> {
+    if find_text(page, "<head>", 0) is .Some(i) { return .Some(i) }
+    find_text(page, "<head ", 0)
+}
+
+/// Assembles the document: what the page lacked and `styles` go before `</head>`, scripts before `</body>`.
+pub fn assemble(page: Rendered, styles: str) -> str {
     if page.redirect != "" { return redirect_page(page.redirect) }
+    let head = "${page.dressing.head}$styles"
     let foot = ""
     if page.islands { foot.push("<script type=\"module\">$ISLANDS_JS</script>") }
     for s in page.scripts { foot.push("<script type=\"module\">$s</script>") }
-    let body = page.body.trim()
+    let body = opened(page.body.trim(), page.lang, page.dressing.first)
     let out = ""
     if !std.text.ascii_lower_str(char_slice(body, 0, 9)).starts_with("<!doctype") { out.push("<!DOCTYPE html>\n") }
     let h: Option<u64> = if head == "" { .None } else { find_text(body, "</head>", 0) }
@@ -594,6 +619,7 @@ pub fn assemble(page: Rendered, head: str) -> str {
             from = (find_text(body, ">", 0) ?? 0) + 1
             out.push(body[0..from])
         }
+        if head_tag(body) is .None { out.push(page.dressing.first) }
         out.push(head)
     }
     let last: Option<u64> = if foot == "" { .None } else { try std.text.rfind(body, "</body>") }

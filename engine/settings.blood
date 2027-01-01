@@ -6,10 +6,23 @@ const CONFIG_FILES: [str; 4] = ["orbita.config.ts", "orbita.config.js", "orbita.
 
 /// Each setting and what it may be: `text`, `bool`, `number`, `list` (of text), `map` (from
 /// names to text, numbers or switches) or `group` (settings of its own, named below it).
-const SETTINGS: [(str, str); 17] = [
+const SETTINGS: [(str, str); 30] = [
     ("site", "text"),
     ("base", "text"),
     ("outDir", "text"),
+    ("lang", "text"),
+    ("seo", "bool|group"),
+    ("seo.name", "text"),
+    ("seo.titleTemplate", "text"),
+    ("seo.description", "text"),
+    ("seo.image", "text"),
+    ("seo.author", "text"),
+    ("seo.twitter", "text"),
+    ("seo.llms", "bool"),
+    ("seo.organization", "group"),
+    ("seo.organization.name", "text"),
+    ("seo.organization.logo", "text"),
+    ("seo.organization.sameAs", "list"),
     ("redirects", "map"),
     ("alias", "map"),
     ("env", "map"),
@@ -221,6 +234,26 @@ fn Vm.config_of(mut vm: Vm, v: Value) -> Config fails { Fault } {
     let robots = vm.prop(v, "robots")
     c.robots = if is_nullish(robots) { c.site != "" } else { truthy(vm, robots) }
     c.disallow = vm.texts(vm.within(v, "robots", "disallow"))
+    c.lang = vm.option(v, "lang")
+    let seo = vm.prop(v, "seo")
+    if seo is .Bool(b) { c.seo.on = b }
+    if seo is .Obj(_) {
+        c.seo.name = vm.option(seo, "name")
+        c.seo.template = vm.option(seo, "titleTemplate")
+        if c.seo.template != "" && !c.seo.template.contains("%s") { fail fault("`seo.titleTemplate` needs `%s` where the title of the page goes", 0) }
+        c.seo.description = vm.option(seo, "description")
+        c.seo.image = vm.option(seo, "image")
+        c.seo.author = vm.option(seo, "author")
+        c.seo.twitter = vm.option(seo, "twitter")
+        if vm.prop(seo, "llms") is .Bool(b) { c.seo.llms = b }
+        let org = vm.prop(seo, "organization")
+        if org is .Obj(_) {
+            c.seo.org = vm.option(org, "name")
+            c.seo.logo = vm.option(org, "logo")
+            c.seo.same_as = vm.texts(vm.prop(org, "sameAs"))
+            if c.seo.org == "" { fail fault("`seo.organization` needs a `name`", 0) }
+        }
+    }
     if vm.within(v, "server", "port") is .Num(n) {
         if n < 1.0 || n > 65535.0 { fail fault("`server.port` must be from 1 to 65535", 0) }
         c.port = n.to_u64().to_u16()

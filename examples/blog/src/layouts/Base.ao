@@ -1,23 +1,18 @@
 ---
-import { about, link, title as site } from "../lib/site";
+import { link, title as site } from "../lib/site";
 
 interface Props { title?: string; description?: string; frontmatter?: { title: string } }
 const { frontmatter } = Astro.props;
-const { title = frontmatter?.title, description = about } = Astro.props;
+const { title = frontmatter?.title, description } = Astro.props;
+Astro.seo({ title, description });
 const here = Astro.url.pathname;
 const nav = [["/", "Поездки"], ["/tags/", "Метки"], ["/about/", "О блоге"]];
 ---
 <!DOCTYPE html>
-<html lang="ru">
+<html>
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title ? `${title} | ${site}` : site}</title>
-    <meta name="description" content={description} />
     <meta name="color-scheme" content="light dark" />
-    <link rel="canonical" href={Astro.url.href} />
     <link rel="alternate" type="application/rss+xml" title={site} href={link("/rss.xml")} />
-    <link rel="icon" href={link("/favicon.svg")} type="image/svg+xml" />
   </head>
   <body>
     <a class="skip" href="#main">К содержанию</a>

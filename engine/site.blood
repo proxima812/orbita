@@ -160,19 +160,24 @@ pub fn output_path(url: str, endpoint: bool) -> str {
     "$p/index.html"
 }
 
-pub struct Report { pub pages: Vec<str>, pub files: u64, pub bytes: u64, pub log: Vec<str> }
+pub struct Report { pub pages: Vec<str>, pub files: u64, pub bytes: u64, pub log: Vec<str>, pub notes: Vec<str> }
 
 /// The folder being written, and what is in it so far.
 struct Output { dir: str, seen: Vec<str>, bytes: u64 }
 
 fn Output.write(mut o: Output, path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Fault } {
+    o.seen.push(path.clone())
+    o.put(path, bytes)?
+}
+
+/// Writes a file that is already counted in `seen`.
+fn Output.put(mut o: Output, path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Fault } {
     let full = "${o.dir}/$path"
     o.bytes += bytes.len()
     try {
         std.sys.Fs.make_dir_all(dir_of(full))?
         std.sys.Fs.write(full, bytes)?
     } catch { std.sys.IoError { .. } => fail fault("cannot write `$path` into the output folder", 0) }
-    o.seen.push(path.clone())
 }
 
 /// Builds the site in `site.root` into its output folder.
@@ -223,6 +228,9 @@ fn Vm.build_all(mut vm: Vm) -> Report needs { std.sys.Fs } fails { Fault } {
     list_files(under(root, "public"), "", true, mut public)
     for f in public { o.write(f, read_bytes(under(root, "public/$f"))?)? }
     let pages: Vec<str> = []
+    let infos: Vec<PageInfo> = []
+    // Pages whose breadcrumbs wait for the titles of other pages: (file, address, page).
+    let waiting: Vec<(str, str, str)> = []
     for r in routes {
         let unit = vm.load(r.file, 0)?
         for t in vm.targets(r, unit)? {
@@ -233,11 +241,21 @@ fn Vm.build_all(mut vm: Vm) -> Report needs { std.sys.Fs } fails { Fault } {
                 let page = vm.render_page(unit, t.url, r.pattern, t.params, t.props)?
                 let head = vm.css_head(page.css, mut o)?
                 pages.push(t.url.clone())
-                assemble(page, head)
+                let whole = assemble(page, head)
+                infos.push(page.dressing.info.clone())
+                if whole.contains(CRUMBS) {
+                    o.seen.push(path.clone())
+                    waiting.push((path, t.url.clone(), whole))
+                    continue
+                }
+                whole
             }
             o.write(path, std.bytes.of_str(text))?
         }
     }
+    let names: Map<str, str> = Map.new()
+    for p in infos { if !p.noindex && p.title != "" { names.insert(p.url.clone(), p.title.clone()) } }
+    for w in waiting { o.put(w.0, std.bytes.of_str(vm.add_crumbs(w.2, w.1, names)?))? }
     for a in vm.assets { o.write(a.1, read_bytes(under(root, a.0))?)? }
     for r in vm.site.redirects {
         let from = clean_path(r.0) ?? continue
@@ -245,10 +263,11 @@ fn Vm.build_all(mut vm: Vm) -> Report needs { std.sys.Fs } fails { Fault } {
     }
     // Search engines only read `robots.txt` at the top of a site.
     if vm.site.robots && vm.site.base == "/" && !o.seen.contains("robots.txt") { o.write("robots.txt", std.bytes.of_str(robots(vm.site)))? }
-    if vm.site.sitemap && !o.seen.contains("sitemap.xml") { o.write("sitemap.xml", std.bytes.of_str(sitemap(vm.site, pages)))? }
+    if vm.site.sitemap && !o.seen.contains("sitemap.xml") { o.write("sitemap.xml", std.bytes.of_str(sitemap(vm.site, infos)))? }
+    if vm.site.seo.on && vm.site.seo.llms && vm.site.site != "" && !o.seen.contains("llms.txt") { o.write("llms.txt", std.bytes.of_str(vm.llms_text(infos)))? }
     remove_dir(final_dir)?
     std.sys.Fs.rename(o.dir, final_dir) catch { std.sys.IoError { .. } => fail fault("cannot replace the folder `${vm.site.out}`; is a file in it open elsewhere?", 0) }
-    Report { pages, files: o.seen.len(), bytes: o.bytes, log: vm.log.clone() }
+    Report { pages, files: o.seen.len(), bytes: o.bytes, log: vm.log.clone(), notes: site_notes(infos) }
 }
 
 /// Styles for the page's `<head>`: written out, or as a link to a file shared between pages.
@@ -278,13 +297,14 @@ fn robots(site: Config) -> str {
     out
 }
 
-fn sitemap(site: Config, pages: Vec<str>) -> str {
+fn sitemap(site: Config, pages: Vec<PageInfo>) -> str {
     let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
     let origin = split_origin(site.site).0
     for p in pages {
-        if p == "/404" || p == "/500" || address_matches(site.unlisted, p) { continue }
-        let slash = if p == "/" { "" } else { "/" }
-        out.push("  <url><loc>${html.escape_text("$origin${url_join(site.base, p)}$slash")}</loc></url>\n")
+        if p.noindex || p.url == "/404" || p.url == "/500" || address_matches(site.unlisted, p.url) { continue }
+        let slash = if p.url == "/" { "" } else { "/" }
+        let when = if p.modified == "" { "" } else { "<lastmod>${html.escape_text(p.modified)}</lastmod>" }
+        out.push("  <url><loc>${html.escape_text("$origin${url_join(site.base, p.url)}$slash")}</loc>$when</url>\n")
     }
     out.push("</urlset>\n")
     out
@@ -346,7 +366,7 @@ fn Vm.answer(mut vm: Vm, url: str, head: str) -> Answer needs { std.sys.Fs } fai
             if r.endpoint { return .File(std.bytes.of_str(vm.run_endpoint(r, unit, t)?), content_type(t.url)) }
             let page = vm.render_page(unit, t.url, r.pattern, t.params, t.props)?
             let css = if page.css == "" { "" } else { "<style>${page.css}</style>" }
-            return .Page(assemble(page, "$css$head"))
+            return .Page(assemble(page, "$css$head").replace(CRUMBS, ""))
         }
     }
     .Missing
